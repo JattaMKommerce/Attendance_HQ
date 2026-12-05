@@ -1,18 +1,22 @@
 # Deploying JMK HRMS on Hostinger
 
-## How the live site is deployed today (SSH)
+## How the live site is deployed
 
-The live site is **not** connected to git: pushing does not change it. Deploy with:
+**Push to `main` and it goes live in about a minute.** The server checks GitHub every minute
+(hPanel cron job: `/bin/bash /home/u605028047/hrms-autodeploy.sh`, a copy of
+`scripts/server-autodeploy.sh`). When `main` has a new commit it runs `scripts/server-deploy.sh`
+from that commit: build, back up the database, switch the live site over, restart, check
+`/api/health`, and put the previous version back if the check fails. A commit that fails is not
+retried; push a fix. Log: `~/repos/hrms-autodeploy.log` on the server. The last 5 automatic backups
+are kept in `~/backups/hrms-auto-<time>/`.
 
-```
-scripts/deploy-live.sh
-```
-
-It backs up the live database and folders, builds the web app, uploads the new code, switches the
-live site over, restarts it and checks `/api/health`. Backups and the previous code go to
-`~/backups/hrms-<time>/` on the server. The script needs SSH access (port 65002, this computer's
-key is added in hPanel > Advanced > SSH Access) and `frontend/.env.production` with
+To deploy straight from this computer instead (for example to ship uncommitted work for a test),
+run `scripts/deploy-live.sh`. It needs SSH access (port 65002, this computer's key is added in
+hPanel > Advanced > SSH Access) and `frontend/.env.production` with
 `VITE_API_URL=https://hrms.jattamkommerce.com/api`.
+
+If the repository is made private, the server can no longer pull it: add a read-only deploy key
+for the server on GitHub and switch `~/repos/hrms` to the SSH remote.
 
 Live layout (a shared hosting account with other websites on it; touch only these two folders):
 
@@ -27,10 +31,9 @@ The database schema updates itself when the API app starts.
 
 - `main` holds the released code; do day-to-day work on `dev` and merge into `main` after testing.
 
-## Optional: Hostinger git deploy
+## Alternative: Hostinger's own Node.js git deploy (not used)
 
-To make every push to `main` deploy by itself instead, set up a Node.js app with these settings.
-One Node.js app then serves everything: the API under `/api`, the web app and the Android APK.
+Hostinger can also build from git itself, as one Node.js app serving the API, web app and APK:
 
 | Setting | Value |
 | --- | --- |
