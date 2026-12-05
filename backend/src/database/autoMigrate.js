@@ -421,7 +421,19 @@ async function runAutoMigrations() {
       expires_at DATETIME NOT NULL,
       created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
       INDEX idx_ai_conf_expires (expires_at)
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+    // Who is using the HRMS right now (one row per open browser tab, refreshed by heartbeats)
+    `CREATE TABLE IF NOT EXISTS presence_sessions (
+      session_id VARCHAR(64) NOT NULL PRIMARY KEY,
+      organization_id INT NOT NULL,
+      user_id INT NOT NULL,
+      display_name VARCHAR(80) NOT NULL,
+      page_path VARCHAR(255) NULL,
+      page_label VARCHAR(160) NULL,
+      last_seen DATETIME NOT NULL,
+      INDEX idx_presence_org_seen (organization_id, last_seen)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci`,
+    'CREATE INDEX idx_activity_logs_entity ON activity_logs (organization_id, entity_type, entity_id)'
   ]) {
     try { await db.query(ddl); } catch (e) {}
   }
@@ -714,6 +726,30 @@ async function runAutoMigrations() {
 
     await ensureAccount({ email: 'hrms@jattamkommerce.com', firstName: 'JMK', lastName: 'Admin', orgId, roleNames: ['ORG_ADMIN', 'HR_ADMIN'] });
     await ensureAccount({ email: 'superadmin@jattamkommerce.com', firstName: 'Platform', lastName: 'SuperAdmin', orgId: null, roleNames: ['SUPER_ADMIN'] });
+
+    // Company testing phase: shared admin logins shown on the sign-in page (see config/testing.js).
+    // Created once if missing; an existing account is left as it is.
+    const testing = require('../config/testing');
+    if (testing.sharedLoginsEnabled()) {
+      const passwordVault = require('../services/passwordVault');
+      const [[hrmsUser]] = await db.query("SELECT organization_id FROM users WHERE email = 'hrms@jattamkommerce.com'");
+      const testOrgId = hrmsUser?.organization_id || orgId;
+      for (const acc of testing.SHARED_LOGINS) {
+        const [[found]] = await db.query('SELECT id FROM users WHERE email = ?', [acc.email]);
+        let userId = found?.id;
+        if (!userId) {
+          const [ins] = await db.query(
+            "INSERT INTO users (organization_id, email, password_hash, first_name, last_name, status) VALUES (?, ?, ?, ?, ?, 'active')",
+            [testOrgId, acc.email, await bcrypt.hash(acc.password, 10), acc.firstName, acc.lastName]
+          );
+          userId = ins.insertId;
+          await passwordVault.record(db, userId, acc.password, { temporary: false });
+          console.log(`[AutoMigrate] Created shared testing login ${acc.email}.`);
+        }
+        const [roles] = await db.query("SELECT id FROM roles WHERE name IN ('ORG_ADMIN', 'HR_ADMIN')");
+        for (const r of roles) await db.query('INSERT IGNORE INTO user_roles (user_id, role_id) VALUES (?, ?)', [userId, r.id]);
+      }
+    }
 
     // Development/testing only: the admin test account on the sign-in page.
     if (process.env.NODE_ENV !== 'production') {

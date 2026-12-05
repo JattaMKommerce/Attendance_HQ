@@ -3,6 +3,8 @@ import { useParams, useNavigate } from 'react-router-dom';
 import { ArrowLeft, Save, Mail, Phone, MapPin, Briefcase, Calendar as CalendarIcon, Send, CheckCircle, AlertTriangle, ExternalLink, Copy, Check, Camera, Loader, Download, FileText, Building2, Plus, Trash2 } from 'lucide-react';
 import { getEmployeeById, updateEmployee, getLookups, resendInvitation, uploadPhoto, uploadDocument } from '../../services/employeeApi';
 import LoginPasswordCard from '../../components/employees/LoginPasswordCard';
+import LastChangedBy from '../../components/presence/LastChangedBy';
+import { setPresenceDetail } from '../../utils/actorIdentity';
 import EmployeeIdCard from '../../components/EmployeeIdCard';
 import { getFileUrl } from '../../services/api';
 import { getIndiaStatesList, getCitiesForIndiaState, getIndiaStateName } from '../../utils/geoService';
@@ -23,6 +25,12 @@ const EmployeeProfile = () => {
   const [error, setError] = useState(null);
   
   const [editMode, setEditMode] = useState(false);
+
+  // Tell the others which employee is open here, and whether it is being edited.
+  const openName = employee ? `${employee.first_name || ''} ${employee.last_name || ''}`.trim() : '';
+  useEffect(() => {
+    setPresenceDetail(openName ? `${openName}${editMode ? ' (editing)' : ''}` : '');
+  }, [openName, editMode]);
   const [formData, setFormData] = useState({});
   const [showIdModal, setShowIdModal] = useState(false);
   const [cities, setCities] = useState([]);
@@ -354,6 +362,8 @@ const EmployeeProfile = () => {
             )}
          </div>
       </div>
+
+      <LastChangedBy entityType="employee" entityId={id} refreshKey={employee} />
 
       <LoginPasswordCard key={`${id}|${resendStatus?.data?.temporary_password || ''}`} employeeId={id} />
 

@@ -1,4 +1,5 @@
 const db = require('../config/db');
+const actorContext = require('../middleware/actorContext');
 
 class ActivityLogService {
   /**
@@ -9,7 +10,10 @@ class ActivityLogService {
       if (!organizationId) organizationId = 1;
       const targetUserId = userId || actorId || 1;
       const actId = actorId || userId || targetUserId;
-      const name = actorName || 'System';
+      // The person at the keyboard (shared testing logins send their name), else the account's name.
+      const ctx = actorContext.current();
+      if (ctx) ctx.logged = true;
+      const name = ctx?.actorName || actorName || 'System';
       const detailStr = typeof details === 'object' ? JSON.stringify(details) : (details || null);
 
       await db.query(
@@ -20,6 +24,23 @@ class ActivityLogService {
     } catch (err) {
       console.warn('[ActivityLogService] Warning logging activity:', err.message);
     }
+  }
+
+  /** The most recent change in the organisation, or to one record (entity type + id). */
+  async lastChange(organizationId, { entityType, entityId } = {}) {
+    const where = ['organization_id = ?'];
+    const params = [organizationId];
+    if (entityType) {
+      where.push('entity_type = ?', 'entity_id = ?');
+      params.push(entityType, entityId);
+    }
+    where.push("action <> 'PASSWORD_VIEWED'");
+    const [[row]] = await db.query(
+      `SELECT id, actor_name, action, entity_type, entity_id, created_at FROM activity_logs
+       WHERE ${where.join(' AND ')} ORDER BY id DESC LIMIT 1`,
+      params
+    );
+    return row || null;
   }
 
   /**

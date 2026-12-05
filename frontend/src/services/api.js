@@ -1,5 +1,6 @@
 import axios from 'axios';
 import { Capacitor } from '@capacitor/core';
+import { getActorName } from '../utils/actorIdentity';
 
 export const getApiBaseUrl = () => {
   // 1. Explicit environment variable takes highest precedence (Vite .env or build-time config)
@@ -81,6 +82,9 @@ api.interceptors.request.use((config) => {
   if (token) {
     config.headers.Authorization = `Bearer ${token}`;
   }
+  // Who is at the keyboard (shared testing logins), for the activity log
+  const actor = getActorName();
+  if (actor) config.headers['X-Actor-Name'] = encodeURIComponent(actor);
   // When posting FormData (e.g. social uploads, profile photos), remove Content-Type so browser sets boundary
   if (config.data instanceof FormData) {
     delete config.headers['Content-Type'];

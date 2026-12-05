@@ -8,6 +8,7 @@ import {
 import { useNavigate } from 'react-router-dom';
 import { AuthContext } from '../../context/AuthContext';
 import AiCommandModal from '../ai/AiCommandModal';
+import PresenceBar from '../presence/PresenceBar';
 import { leaveApi } from '../../services/leaveApi';
 import { attendanceApi } from '../../services/attendanceApi';
 import api from '../../services/api';
@@ -358,6 +359,8 @@ const Topbar = ({ toggleMobileSidebar }) => {
       </div>
 
       <div className="topbar-right" style={{ position: 'relative', display: 'flex', alignItems: 'center', gap: '8px' }} ref={notifRef}>
+        <PresenceBar />
+
         {/* Dark / Light Mode Toggle Button */}
         <button 
           type="button"

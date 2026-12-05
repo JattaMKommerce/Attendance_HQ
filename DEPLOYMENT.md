@@ -48,6 +48,19 @@ Never set `VITE_SHOW_TEST_ACCOUNTS`, `OTP_DEV_MODE` or `OTP_LOGIN_ENABLED` on th
 3. Push to `main`, wait for the deploy, then open `https://hrms.jattamkommerce.com/api/health`.
    It must show `"database":"connected"`.
 
+## Company testing phase (shared admin login)
+
+While the company tests, the sign-in page shows one Admin login (`admin1@jattamkommerce.com` /
+`admin123`; `admin2@` exists too). The server creates both accounts at start-up if they are missing.
+Everyone can use the same login: after signing in, each person types their name once on that
+computer. The top bar then shows a coloured circle for everyone online and the page they are on,
+and the activity log and employee profiles show who made each change.
+
+Before real use:
+1. In hPanel set `SHARED_TEST_LOGINS=false` (the accounts are no longer created) and
+   `VITE_SHOW_TEST_ACCOUNTS=false` (the sign-in page hides them), then redeploy.
+2. In the HRMS, deactivate `admin1@` and `admin2@`, or give them real passwords.
+
 ## Releasing a new Android app
 
 1. Raise `versionCode` / `versionName` in `frontend/android/app/build.gradle`.
