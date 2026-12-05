@@ -1,0 +1,149 @@
+.leave-module {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.leave-tabs {
+  display: flex;
+  gap: 10px;
+  border-bottom: 1px solid #e5e7eb;
+}
+
+.tab-btn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 16px;
+  background: none;
+  border: none;
+  border-bottom: 2px solid transparent;
+  color: #6b7280;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+
+.tab-btn:hover {
+  color: #1f2937;
+}
+
+.tab-btn.active {
+  color: #0f172a;
+  border-bottom-color: #0f172a;
+  font-weight: 700;
+}
+
+.tab-content {
+  background: transparent;
+  padding: 10px 0 0 0;
+}
+
+/* Common Table Styles */
+.leave-table {
+  width: 100%;
+  border-collapse: collapse;
+  background: rgba(255, 255, 255, 0.60);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  border: 1.5px solid rgba(255, 255, 255, 0.85);
+  border-radius: 16px;
+  overflow: hidden;
+  box-shadow: 0 10px 30px -5px rgba(15, 23, 42, 0.05), inset 0 1px 2px rgba(255, 255, 255, 0.95);
+}
+
+.leave-table th, .leave-table td {
+  padding: 14px 18px;
+  text-align: left;
+  border-bottom: 1px solid rgba(226, 232, 240, 0.6);
+}
+
+.leave-table th {
+  background: rgba(255, 255, 255, 0.45);
+  font-weight: 700;
+  color: #475569;
+}
+
+.badge {
+  display: inline-block;
+  padding: 4px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  text-transform: capitalize;
+}
+
+.badge.pending {
+  background: #fef3c7;
+  color: #d97706;
+}
+
+.badge.approved {
+  background: #d1fae5;
+  color: #059669;
+}
+
+.badge.rejected {
+  background: #fee2e2;
+  color: #dc2626;
+}
+
+.btn-icon {
+  background: none;
+  border: none;
+  cursor: pointer;
+  padding: 6px;
+  border-radius: 4px;
+  color: #6b7280;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.btn-icon:hover {
+  background: #f3f4f6;
+  color: #1f2937;
+}
+
+/* Highlighted Row for Direct Notification Navigation */
+.leave-row-highlighted {
+  background: rgba(37, 99, 235, 0.08) !important;
+  position: relative;
+  animation: leaveHighlightPulse 1.8s ease-in-out infinite alternate;
+}
+
+@keyframes leaveHighlightPulse {
+  0% {
+    box-shadow: inset 0 0 0 2px #2563eb, 0 0 10px rgba(37, 99, 235, 0.25);
+  }
+  100% {
+    box-shadow: inset 0 0 0 2px #3b82f6, 0 0 22px rgba(37, 99, 235, 0.45);
+  }
+}
+
+/* ── Mobile Responsiveness ───────────────────────────────────── */
+@media (max-width: 768px) {
+  .leave-tabs {
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    white-space: nowrap;
+    width: 100%;
+    padding-bottom: 4px;
+  }
+
+  .tab-btn {
+    padding: 8px 12px;
+    font-size: 13px;
+    flex-shrink: 0;
+  }
+
+  .leave-table-wrapper {
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    width: 100%;
+  }
+
+  .leave-table {
+    min-width: 600px;
+  }
+}
