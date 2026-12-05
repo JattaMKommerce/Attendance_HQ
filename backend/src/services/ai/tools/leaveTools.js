@@ -96,55 +96,49 @@ async function getMyLeaveRequests(organizationId, userContext) {
 /**
  * Apply for leave (Self)
  */
-async function applyMyLeave(organizationId, userContext, dateRange = {}, reason = 'Personal leave', leaveTypeName = null) {
+async function applyMyLeave(organizationId, userContext, dateRange = {}, reason = 'Personal leave', leaveType = null) {
   if (!userContext.employee_id) {
     return { success: false, message: 'No employee record is linked to your account.' };
   }
-
-  const startDate = dateRange.startDate || dateRange.date || new Date().toISOString().split('T')[0];
+  const startDate = dateRange.startDate || dateRange.date;
   const endDate = dateRange.endDate || dateRange.date || startDate;
-
-  // Resolve leave type (default to Casual Leave or first available)
-  let leaveTypeId = 1;
-  const [types] = await db.query('SELECT id, name FROM leave_types WHERE organization_id = ?', [organizationId]);
-  if (types.length > 0) {
-    if (leaveTypeName) {
-      const match = types.find(t => t.name.toLowerCase().includes(leaveTypeName.toLowerCase()));
-      if (match) leaveTypeId = match.id;
-      else leaveTypeId = types[0].id;
-    } else {
-      const casual = types.find(t => t.name.toLowerCase().includes('casual') || t.name.toLowerCase().includes('earned'));
-      leaveTypeId = casual ? casual.id : types[0].id;
-    }
+  if (!startDate) {
+    return { success: false, message: 'Which date(s) do you need leave for? For example: "apply casual leave tomorrow" or "leave from 12 to 14 December".' };
   }
 
-  // Calculate working days
-  const start = new Date(startDate);
-  const end = new Date(endDate);
-  let daysCount = 0;
-  let cur = new Date(start);
-  while (cur <= end) {
-    const d = cur.getDay();
-    if (d !== 0 && d !== 6) daysCount++;
-    cur.setDate(cur.getDate() + 1);
+  // leaveType is the resolver's row ({ id, name }) or a plain name; otherwise use Casual/Earned or the first type.
+  let leaveTypeId = leaveType && typeof leaveType === 'object' ? leaveType.id : null;
+  if (!leaveTypeId) {
+    const [types] = await db.query('SELECT id, name FROM leave_types WHERE organization_id = ? ORDER BY id', [organizationId]);
+    if (!types.length) return { success: false, message: 'No leave types are set up yet. Please ask HR.' };
+    const wanted = typeof leaveType === 'string' ? leaveType.toLowerCase() : '';
+    const pick = (wanted && types.find(t => t.name.toLowerCase().includes(wanted)))
+      || types.find(t => /casual|earned/i.test(t.name))
+      || types[0];
+    leaveTypeId = pick.id;
   }
-  if (daysCount === 0) daysCount = 1;
 
-  // Insert leave request
-  const [result] = await db.query(
-    `INSERT INTO leave_requests (organization_id, employee_id, leave_type_id, start_date, end_date, total_days, reason, status)
-     VALUES (?, ?, ?, ?, ?, ?, ?, 'pending')`,
-    [organizationId, userContext.employee_id, leaveTypeId, startDate, endDate, daysCount, reason]
-  );
-
-  const matchedType = types.find(t => t.id === leaveTypeId)?.name || 'Leave';
-  const durationStr = startDate === endDate ? `on **${startDate}**` : `from **${startDate}** to **${endDate}** (${daysCount} days)`;
-
-  return {
-    success: true,
-    message: `Done. Your **${matchedType}** request ${durationStr} has been submitted and is pending approval.`,
-    data: { id: result.insertId, startDate, endDate, totalDays: daysCount }
-  };
+  try {
+    const r = await leaveService.submitLeaveRequest({
+      organizationId,
+      employeeId: userContext.employee_id,
+      userId: userContext.id,
+      leaveTypeId,
+      startDate,
+      endDate,
+      reason: reason || 'Personal leave',
+      via: 'stella'
+    });
+    const when = startDate === endDate ? `on **${startDate}**` : `from **${startDate}** to **${endDate}** (${r.totalDays} days)`;
+    return {
+      success: true,
+      message: `Done. Your **${r.leaveTypeName}** request ${when} has been sent to HR for approval. You will get a notification when they decide.`,
+      data: { id: r.id, startDate, endDate, totalDays: r.totalDays }
+    };
+  } catch (err) {
+    if (err.status === 400) return { success: false, message: err.message };
+    throw err;
+  }
 }
 
 /**

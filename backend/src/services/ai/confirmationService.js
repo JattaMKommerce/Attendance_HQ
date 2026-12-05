@@ -6,9 +6,10 @@
  */
 
 const crypto = require('crypto');
+const db = require('../../config/db');
 
-// In-memory store for pending confirmations with automatic 10-minute TTL
-const pendingConfirmations = new Map();
+// Pending confirmations live in the database (ai_confirmations) so a "Yes" works on any server
+// instance, and survives a restart. Each one expires after 10 minutes and can be used once.
 
 const CONFIRMATION_TTL_MS = 10 * 60 * 1000; // 10 minutes
 
@@ -27,7 +28,7 @@ const CONFIRMATION_TTL_MS = 10 * 60 * 1000; // 10 minutes
  * @param {string} options.originalCommand
  * @returns {object} confirmation details payload for client
  */
-function createPendingConfirmation(options) {
+async function createPendingConfirmation(options) {
   const confirmationId = `conf_${crypto.randomBytes(16).toString('hex')}`;
   const now = Date.now();
 
@@ -46,17 +47,13 @@ function createPendingConfirmation(options) {
     expiresAt: now + CONFIRMATION_TTL_MS
   };
 
-  pendingConfirmations.set(confirmationId, record);
-
-  // Set cleanup timer
-  const cleanupTimer = setTimeout(() => {
-    pendingConfirmations.delete(confirmationId);
-  }, CONFIRMATION_TTL_MS);
-  if (cleanupTimer && typeof cleanupTimer.unref === 'function') {
-    cleanupTimer.unref();
-  }
+  await db.query(
+    'INSERT INTO ai_confirmations (id, organization_id, user_id, record, expires_at) VALUES (?, ?, ?, ?, FROM_UNIXTIME(?))',
+    [confirmationId, record.organizationId, record.userId, JSON.stringify(record), Math.floor(record.expiresAt / 1000)]
+  );
 
   return {
+    success: true,
     requires_confirmation: true,
     confirmation_id: confirmationId,
     confirmation_prompt: options.promptMessage,
@@ -78,57 +75,50 @@ function createPendingConfirmation(options) {
  * @param {number} organizationId
  * @returns {{ valid: boolean, confirmation?: object, reason?: string }}
  */
-function consumeConfirmation(confirmationId, userId, organizationId) {
-  if (!confirmationId || !pendingConfirmations.has(confirmationId)) {
-    return { valid: false, reason: 'Confirmation request has expired or is invalid.' };
+async function getPendingConfirmation(confirmationId) {
+  if (!confirmationId) return null;
+  const [rows] = await db.query('SELECT record FROM ai_confirmations WHERE id = ? AND expires_at > NOW()', [String(confirmationId).slice(0, 64)]);
+  if (!rows.length) return null;
+  try {
+    return typeof rows[0].record === 'string' ? JSON.parse(rows[0].record) : rows[0].record;
+  } catch (e) {
+    return null;
   }
+}
 
-  const record = pendingConfirmations.get(confirmationId);
-
-  if (Date.now() > record.expiresAt) {
-    pendingConfirmations.delete(confirmationId);
-    return { valid: false, reason: 'Confirmation request has expired. Please try again.' };
+async function consumeConfirmation(confirmationId, userId, organizationId) {
+  const record = await getPendingConfirmation(confirmationId);
+  if (!record) {
+    return { valid: false, reason: 'Confirmation request has expired or is invalid. Please try again.' };
   }
-
   if (record.userId !== userId || record.organizationId !== organizationId) {
     return { valid: false, reason: 'Unauthorized: confirmation token does not match active session.' };
   }
-
-  // Remove once consumed to prevent replay attacks
-  pendingConfirmations.delete(confirmationId);
-
-  return {
-    valid: true,
-    confirmation: record
-  };
-}
-
-/**
- * Cancel a pending confirmation.
- * 
- * @param {string} confirmationId
- * @param {number} userId
- * @param {number} organizationId
- * @returns {boolean}
- */
-function cancelConfirmation(confirmationId, userId, organizationId) {
-  if (!confirmationId || !pendingConfirmations.has(confirmationId)) return false;
-
-  const record = pendingConfirmations.get(confirmationId);
-  if (record.userId === userId && record.organizationId === organizationId) {
-    pendingConfirmations.delete(confirmationId);
-    return true;
+  // Single use: only the request that deletes the row may run the action (no replay, no double run).
+  const [del] = await db.query('DELETE FROM ai_confirmations WHERE id = ? AND user_id = ?', [confirmationId, userId]);
+  if (!del.affectedRows) {
+    return { valid: false, reason: 'This confirmation was already used.' };
   }
-  return false;
+  return { valid: true, confirmation: record };
 }
 
-function getPendingConfirmation(confirmationId) {
-  return pendingConfirmations.get(confirmationId) || null;
+async function cancelConfirmation(confirmationId, userId, organizationId) {
+  if (!confirmationId) return false;
+  const [del] = await db.query(
+    'DELETE FROM ai_confirmations WHERE id = ? AND user_id = ? AND organization_id = ?',
+    [String(confirmationId).slice(0, 64), userId, organizationId]
+  );
+  return del.affectedRows > 0;
+}
+
+async function purgeExpired() {
+  await db.query('DELETE FROM ai_confirmations WHERE expires_at < NOW() - INTERVAL 1 DAY');
 }
 
 module.exports = {
   createPendingConfirmation,
   consumeConfirmation,
   cancelConfirmation,
-  getPendingConfirmation
+  getPendingConfirmation,
+  purgeExpired
 };

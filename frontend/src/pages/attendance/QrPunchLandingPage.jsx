@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useContext } from 'react';
-import { useSearchParams, useNavigate, Link } from 'react-router-dom';
+import { useSearchParams, Link } from 'react-router-dom';
 import { AuthContext } from '../../context/AuthContext';
 import employeePortalApi from '../../services/employeePortalApi';
 import { 
@@ -13,22 +13,20 @@ import {
   CheckCircle2, 
   AlertCircle, 
   Loader2, 
-  Sparkles,
   ArrowRight
 } from 'lucide-react';
+import { usePunchProof } from '../../components/attendance/PunchProof';
 import './QrPunchLandingPage.css';
 
 export default function QrPunchLandingPage() {
+  const { capturePunchProof, punchProofModal } = usePunchProof();
   const [searchParams] = useSearchParams();
-  const navigate = useNavigate();
   const { user } = useContext(AuthContext);
 
   const qrCodeParam = searchParams.get('code') || 'JMK-ATT-HQ-1';
-  const orgParam = searchParams.get('org') || '1';
   const locationParam = searchParams.get('location') || 'Main Office HQ';
 
   const [currentTime, setCurrentTime] = useState(new Date());
-  const [loadingStatus, setLoadingStatus] = useState(false);
   const [todayAttendance, setTodayAttendance] = useState(null);
   const [punching, setPunching] = useState(false);
   const [punchSuccess, setPunchSuccess] = useState(null);
@@ -43,19 +41,20 @@ export default function QrPunchLandingPage() {
   // Fetch today's attendance if user is logged in
   useEffect(() => {
     if (user) {
-      setLoadingStatus(true);
       employeePortalApi.getTodayAttendance()
         .then(res => {
           setTodayAttendance(res.data?.attendance || res.data || null);
         })
         .catch(err => {
           console.warn('Could not fetch attendance:', err);
-        })
-        .finally(() => setLoadingStatus(false));
+        });
     }
   }, [user]);
 
-  const isCheckedIn = !!(todayAttendance && todayAttendance.check_in_time);
+  const sessions = Array.isArray(todayAttendance?.sessions) ? todayAttendance.sessions : null;
+  const isCheckedIn = sessions && sessions.length
+    ? !sessions[sessions.length - 1].out
+    : !!(todayAttendance?.check_in_time && !todayAttendance?.check_out_time);
   const isCheckedOut = !!(todayAttendance && todayAttendance.check_out_time);
 
   const handlePunch = async () => {
@@ -66,11 +65,8 @@ export default function QrPunchLandingPage() {
     const punchType = isCheckedIn ? 'check-out' : 'check-in';
 
     try {
-      const payload = {
-        source: 'qr_web',
-        qr_code: qrCodeParam,
-        timestamp: new Date().toISOString()
-      };
+      const proof = await capturePunchProof(isCheckedIn ? 'out' : 'in');
+      const payload = { source: 'qr', qr_code: qrCodeParam, ...proof };
 
       let res;
       if (isCheckedIn) {
@@ -88,13 +84,10 @@ export default function QrPunchLandingPage() {
       });
 
       // Update state
-      if (isCheckedIn) {
-        setTodayAttendance(prev => ({ ...prev, check_out_time: new Date().toISOString() }));
-      } else {
-        setTodayAttendance({ check_in_time: new Date().toISOString() });
-      }
+      if (res.data?.data) setTodayAttendance(res.data.data);
 
     } catch (err) {
+      if (err.cancelled) return;
       console.error('Web QR Punch Error:', err);
       const msg = err.response?.data?.message || err.message || 'Unable to record attendance. Please try again.';
       setPunchError(msg);
@@ -109,6 +102,7 @@ export default function QrPunchLandingPage() {
   return (
     <div className="qr-landing-page">
       <div className="qr-landing-container">
+        {punchProofModal}
         
         {/* Header Office Standee Card */}
         <div className="qr-landing-header">

@@ -77,6 +77,25 @@ class SocialController {
         files
       });
 
+      // Real-time notification to all team members about new post
+      try {
+        const notificationService = require('../services/notificationService');
+        const authorName = req.user.name || (req.user.first_name ? `${req.user.first_name} ${req.user.last_name || ''}`.trim() : 'A colleague');
+        const preview = hasContent 
+          ? (content.trim().length > 70 ? content.trim().substring(0, 67) + '...' : content.trim())
+          : 'Shared a new photo update';
+
+        await notificationService.notifyOrganization(organizationId, {
+          title: `New Post by ${authorName} 💬`,
+          message: preview,
+          type: 'social_post',
+          actionUrl: '/app/employee/social',
+          excludeUserId: authorId
+        });
+      } catch (notifErr) {
+        console.warn('[SocialController] Failed to send social post notification:', notifErr.message);
+      }
+
       res.status(201).json({
         success: true,
         message: 'Post published successfully',

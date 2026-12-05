@@ -1,4 +1,5 @@
 const db = require('../config/db');
+const { istDateOf } = require('../utils/istTime');
 
 class AttendanceService {
   _buildEmployeeFilters(filters, alias = '') {
@@ -145,14 +146,14 @@ class AttendanceService {
   // --- Records ---
   async getRecords(organizationId, filters = {}) {
     const aliasFilter = this._buildEmployeeFilters(filters, 'e');
-    const targetDate = filters.date || new Date().toISOString().split('T')[0];
+    const targetDate = filters.date || istDateOf();
     
     let query = `
       SELECT 
         e.id as employee_id, e.first_name, e.last_name, e.employee_code, e.status as employee_status,
         d.name as department_name, s.name as shift_name,
         a.id as record_id, a.date, a.status as record_status, a.check_in_time, a.check_out_time,
-        a.work_duration_minutes, a.late_minutes, a.overtime_minutes
+        a.work_duration_minutes, a.late_minutes, a.overtime_minutes, a.sessions, a.total_punches
       FROM employees e
       LEFT JOIN departments d ON e.department_id = d.id
       LEFT JOIN (
@@ -168,7 +169,7 @@ class AttendanceService {
       LEFT JOIN shifts s ON ws.shift_id = s.id
       LEFT JOIN (
         SELECT a1.id, a1.employee_id, a1.date, a1.status, a1.check_in_time, a1.check_out_time,
-               a1.work_duration_minutes, a1.late_minutes, a1.overtime_minutes
+               a1.work_duration_minutes, a1.late_minutes, a1.overtime_minutes, a1.sessions, a1.total_punches
         FROM attendance_records a1
         INNER JOIN (
           SELECT employee_id, MAX(id) as max_id
@@ -230,7 +231,9 @@ class AttendanceService {
         check_out_time: r.check_out_time,
         work_duration_minutes: r.work_duration_minutes,
         late_minutes: r.late_minutes,
-        overtime_minutes: r.overtime_minutes
+        overtime_minutes: r.overtime_minutes,
+        sessions: typeof r.sessions === 'string' ? (() => { try { return JSON.parse(r.sessions); } catch(e) { return []; } })() : (r.sessions || []),
+        total_punches: r.total_punches || (r.check_in_time ? 1 : 0)
       };
     });
 
@@ -340,6 +343,8 @@ class AttendanceService {
         work_duration_minutes: r.work_duration_minutes,
         late_minutes: r.late_minutes,
         overtime_minutes: r.overtime_minutes,
+        sessions: typeof r.sessions === 'string' ? (() => { try { return JSON.parse(r.sessions); } catch(e) { return []; } })() : (r.sessions || []),
+        total_punches: r.total_punches || (r.check_in_time ? 1 : 0),
         shift_name: r.shift_name || 'General (9 AM - 6 PM)'
       };
     });
@@ -367,7 +372,8 @@ class AttendanceService {
       }
     }
 
-    return records;
+    const dayKey = (d) => (typeof d === 'string' ? d.slice(0, 10) : new Date(d).toISOString().slice(0, 10));
+    return records.sort((a, b) => dayKey(a.date).localeCompare(dayKey(b.date)));
   }
 
   async addManualRecord(organizationId, data) {
@@ -387,9 +393,6 @@ class AttendanceService {
          WHERE id = ?`,
         [status, checkInTime || null, checkOutTime || null, workDurationMinutes || 0, lateMinutes || 0, earlyLeavingMinutes || 0, overtimeMinutes || 0, existing[0].id]
       );
-      
-      // await this.logAttendanceEvent(organizationId, employeeId, 'manual', 'Manual record updated');
-      return { message: 'Attendance record updated successfully' };
     } else {
       // Insert
       await db.execute(
@@ -398,10 +401,27 @@ class AttendanceService {
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [organizationId, employeeId, date, status, checkInTime || null, checkOutTime || null, workDurationMinutes || 0, lateMinutes || 0, earlyLeavingMinutes || 0, overtimeMinutes || 0]
       );
-      
-      // await this.logAttendanceEvent(organizationId, employeeId, 'manual', 'Manual record created');
-      return { message: 'Attendance record created successfully' };
     }
+
+    // Real-time notification to employee
+    try {
+      const notificationService = require('./notificationService');
+      const timeDetails = [
+        checkInTime ? `In: ${checkInTime}` : null,
+        checkOutTime ? `Out: ${checkOutTime}` : null
+      ].filter(Boolean).join(', ');
+
+      await notificationService.notifyEmployee(employeeId, {
+        title: 'Attendance Record Updated ⏱️',
+        message: `Your attendance record for ${date} was updated by HR Administration (Status: ${String(status || 'PRESENT').toUpperCase()}${timeDetails ? ` | ${timeDetails}` : ''}).`,
+        type: 'attendance_adjustment',
+        actionUrl: '/app/employee/attendance'
+      });
+    } catch (notifErr) {
+      console.warn('[AttendanceService] Failed to notify employee of manual attendance:', notifErr.message);
+    }
+
+    return { message: existing.length > 0 ? 'Attendance record updated successfully' : 'Attendance record created successfully' };
   }
 
   // --- Regularization ---
@@ -451,6 +471,20 @@ class AttendanceService {
       [organizationId, employeeId, attendanceDate, requestType, checkInTime || null, checkOutTime || null, reason]
     );
 
+    try {
+      const [empRows] = await db.execute('SELECT first_name, last_name, employee_code FROM employees WHERE id = ?', [employeeId]);
+      const empName = empRows[0] ? `${empRows[0].first_name} ${empRows[0].last_name || ''}`.trim() : `Employee #${employeeId}`;
+      const notificationService = require('./notificationService');
+      await notificationService.notifyAdmins(organizationId, {
+        title: `Attendance correction: ${empName}`,
+        message: `${empName} asked to correct attendance for ${attendanceDate} (${String(requestType).replace('_', ' ')}). Reason: ${reason || 'None given'}`,
+        type: 'attendance_regularization',
+        actionUrl: '/app/attendance'
+      }, { excludeUserId: data.requestedByUserId });
+    } catch (notifErr) {
+      console.warn('[AttendanceService] Failed to notify admins of regularization:', notifErr.message);
+    }
+
     return { message: 'Regularization request submitted successfully' };
   }
 
@@ -496,6 +530,19 @@ class AttendanceService {
       }
 
       await connection.commit();
+
+      try {
+        const notificationService = require('./notificationService');
+        await notificationService.notifyEmployee(req.employee_id, {
+          title: `Attendance correction ${status}`,
+          message: `Your attendance regularization for ${req.attendance_date} has been ${status}.${rejectionReason ? ` Reason: ${rejectionReason}` : ''}`,
+          type: 'attendance_regularization',
+          actionUrl: '/app/employee/attendance'
+        });
+      } catch (notifErr) {
+        console.warn('[AttendanceService] Failed to notify employee of regularization update:', notifErr.message);
+      }
+
       return { message: `Request ${status} successfully` };
     } catch (error) {
       await connection.rollback();

@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { Layers, Search, Plus, X, ArrowRight, CheckCircle, Clock, AlertCircle, ArrowLeft } from 'lucide-react';
 import { fetchLifecycleContext } from './lifecycleHelper';
 import EmployeePicker from '../../components/common/EmployeePicker';
+import { sendNotification } from '../../services/notificationApi';
 
 const INITIAL_ACTIONS_DATA = [];
 
@@ -128,6 +129,7 @@ export default function EmployeeActions() {
 
     const newRecord = {
       id: empCode,
+      rawId: emp?.id,
       name: empName,
       department: emp?.department || formData.department || 'Operations',
       type: formData.type,
@@ -138,12 +140,36 @@ export default function EmployeeActions() {
       reason: formData.reason
     };
 
+    if (emp?.id) {
+      sendNotification({
+        employee_id: emp.id,
+        title: `Employee Action: ${formData.type} Initiated 🎖️`,
+        message: `Proposed: ${formData.proposed}. Effective date: ${formData.effective}. Pending review.`,
+        type: 'employee_action',
+        action_url: '/app/employee/profile'
+      });
+    }
+
     setTableData(prev => [newRecord, ...prev]);
     setShowModal(false);
-    showAlert(`Success: ${formData.type} action initiated for ${empName}!`);
+    showAlert(`Success: ${formData.type} action initiated & employee notified!`);
   };
 
   const handleApprovalAction = (empId, newStatus) => {
+    const targetItem = tableData.find(item => item.id === empId);
+    const targetEmp = employees.find(e => e.employee_code === empId || e.id?.toString() === empId?.toString() || e.name === empId);
+    const dbEmpId = targetItem?.rawId || targetEmp?.id;
+
+    if (dbEmpId) {
+      sendNotification({
+        employee_id: dbEmpId,
+        title: `Employee Action: ${targetItem?.type || 'Update'} ${newStatus} 🎉`,
+        message: `Your ${targetItem?.type || 'employee action'} to ${targetItem?.proposed || 'new role'} has been marked as "${newStatus}".`,
+        type: 'employee_action',
+        action_url: '/app/employee/profile'
+      });
+    }
+
     setTableData(prev => prev.map(item => {
       if (item.id === empId) {
         return { ...item, status: newStatus };
@@ -155,7 +181,7 @@ export default function EmployeeActions() {
       setSelectedEmp(prev => ({ ...prev, status: newStatus }));
     }
 
-    showAlert(`Action status updated to "${newStatus}"!`);
+    showAlert(`Action status updated to "${newStatus}" & employee notified!`);
   };
 
   const showAlert = (msg) => {

@@ -59,6 +59,14 @@ EMPLOYEE INTENTS:
 - get_my_tasks
 - get_my_documents
 
+PRODUCTIVITY INTENTS (prefer these for planning / bulk work):
+- get_daily_briefing (what should I do today, what is pending, my to-do, plan my day, good morning, briefing)
+- approve_low_risk_leaves (approve all low-risk / safe leave requests in one go; ADMIN only)
+- get_missing_punch (LIST who has not punched in / marked attendance today; read only; use for any question like "who hasn't punched in?")
+- remind_missing_punch (SEND a reminder to employees who have not punched in; ADMIN only; only when the user explicitly asks to remind / nudge / notify them)
+- get_demo_requests (website demo requests, sales leads, new or hot leads; ADMIN only)
+- approve_leave (params: employee) / reject_leave (params: employee) for one employee's pending leave
+
 OTHER:
 - stella_greeting (for greetings like hi, hello, help, who are you)
 - unknown (when input does not match any HRMS tool)

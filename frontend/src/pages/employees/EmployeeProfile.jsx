@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { ArrowLeft, Save, Mail, Phone, MapPin, Briefcase, Calendar as CalendarIcon, Send, CheckCircle, AlertTriangle, ExternalLink, Copy, Check, Camera, Loader, Download, FileText, Building2, Plus, Trash2 } from 'lucide-react';
 import { getEmployeeById, updateEmployee, getLookups, resendInvitation, uploadPhoto, uploadDocument } from '../../services/employeeApi';
+import LoginPasswordCard from '../../components/employees/LoginPasswordCard';
 import EmployeeIdCard from '../../components/EmployeeIdCard';
 import { getFileUrl } from '../../services/api';
 import { getIndiaStatesList, getCitiesForIndiaState, getIndiaStateName } from '../../utils/geoService';
@@ -353,6 +354,8 @@ const EmployeeProfile = () => {
             )}
          </div>
       </div>
+
+      <LoginPasswordCard key={`${id}|${resendStatus?.data?.temporary_password || ''}`} employeeId={id} />
 
       {/* Profile Header */}
       <div className="card" style={{ padding: '24px', marginBottom: '24px', display: 'flex', gap: '24px', alignItems: 'center' }}>

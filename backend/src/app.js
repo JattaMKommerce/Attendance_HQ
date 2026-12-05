@@ -23,7 +23,10 @@ const defaultOrigins = [
   'https://hrms.jattamkommerce.com',
   'http://hrms.jattamkommerce.com',
   'https://admin.jattamkommerce.com',
-  'http://admin.jattamkommerce.com'
+  'http://admin.jattamkommerce.com',
+  // Company website (careers form posts applications to the HRMS API)
+  'https://jattamkommerce.com',
+  'https://www.jattamkommerce.com'
 ];
 if (process.env.APP_URL) {
   try {
@@ -83,14 +86,15 @@ app.use(cors({
   allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'Accept', 'Origin']
 }));
 
-app.use(express.json());
+// Keep the raw body so webhooks (e.g. WhatsApp) can verify HMAC signatures.
+app.use(express.json({ limit: '2mb', verify: (req, res, buf) => { req.rawBody = buf; } }));
 app.use(express.urlencoded({ extended: true }));
 
 // Static files (photos, documents, and social media) served on both /uploads and /api/uploads (for Passenger)
-const uploadsPath = path.join(__dirname, '../uploads');
-const photosUploadPath = path.join(__dirname, '../uploads/photos');
-const socialUploadPath = path.join(__dirname, '../uploads/social');
-const documentsUploadPath = path.join(__dirname, '../uploads/documents');
+const { UPLOADS_DIR: uploadsPath } = require('./config/paths');
+const photosUploadPath = path.join(uploadsPath, 'photos');
+const socialUploadPath = path.join(uploadsPath, 'social');
+const documentsUploadPath = path.join(uploadsPath, 'documents');
 
 // Ensure all upload directories exist
 [uploadsPath, photosUploadPath, socialUploadPath, documentsUploadPath].forEach(dir => {
@@ -248,20 +252,47 @@ app.get('/clean-test-data', cleanTestDataHandler);
 app.get('/api/clean-test-data', cleanTestDataHandler);
 
 // App Version & Update Info Endpoint for mobile & web update prompts
+// Latest Android app. Bump APP_LATEST_VERSION_CODE (and the app's versionCode) with every APK release.
 const appVersionHandler = (req, res) => {
   return res.status(200).json({
     success: true,
-    latestVersion: '1.0.3',
-    latestVersionCode: 3,
-    apkUrl: 'https://hrms.jattamkommerce.com/jmk-hrms.apk',
+    latestVersion: process.env.APP_LATEST_VERSION || '1.1.0',
+    latestVersionCode: parseInt(process.env.APP_LATEST_VERSION_CODE || '4', 10),
+    apkUrl: process.env.APP_APK_URL || 'https://hrms.jattamkommerce.com/jmk-hrms.apk',
     downloadUrl: 'https://hrms.jattamkommerce.com/download',
-    forceUpdate: false,
-    releaseNotes: 'Includes updated app launcher icon, enhanced social media feed, and speed improvements.'
+    forceUpdate: process.env.APP_FORCE_UPDATE === 'true',
+    releaseNotes: process.env.APP_RELEASE_NOTES || 'Sign in with a one-time code on your phone, selfie + location punch-in, field team location sharing, and downloads in Excel, PDF and JPG.'
   });
 };
 
 app.get('/app-version', appVersionHandler);
 app.get('/api/app-version', appVersionHandler);
+
+// Direct Production Android APK Serving Route with proper binary MIME & Content-Disposition
+const apkSearchPaths = [
+  path.join(__dirname, '../public/jmk-hrms.apk'),
+  path.join(__dirname, '../../backend/public/jmk-hrms.apk'),
+  path.join(__dirname, '../../frontend/dist/jmk-hrms.apk'),
+  path.join(__dirname, '../../frontend/public/jmk-hrms.apk'),
+  path.join(__dirname, '../jmk-hrms.apk'),
+  path.join(__dirname, '../../jmk-hrms.apk')
+];
+
+const serveApkHandler = (req, res) => {
+  for (const apkPath of apkSearchPaths) {
+    if (fs.existsSync(apkPath)) {
+      res.setHeader('Content-Type', 'application/vnd.android.package-archive');
+      res.setHeader('Content-Disposition', 'attachment; filename="jmk-hrms.apk"');
+      return res.sendFile(apkPath);
+    }
+  }
+  return res.status(404).json({ error: 'Production APK file not found on server' });
+};
+
+app.get('/jmk-hrms.apk', serveApkHandler);
+app.get('/api/jmk-hrms.apk', serveApkHandler);
+app.get('/download/apk', serveApkHandler);
+app.get('/api/download/apk', serveApkHandler);
 
 // Routes
 const authRoutes = require('./routes/authRoutes');
@@ -275,6 +306,19 @@ const employeePortalRoutes = require('./routes/employeePortalRoutes');
 const announcementRoutes = require('./routes/announcementRoutes');
 const aiRoutes = require('./routes/aiRoutes');
 const socialRoutes = require('./routes/socialRoutes');
+const notificationRoutes = require('./routes/notificationRoutes');
+const recruitmentRoutes = require('./routes/recruitmentRoutes');
+const assetRoutes = require('./routes/assetRoutes');
+const offboardingRoutes = require('./routes/offboardingRoutes');
+const performanceRoutes = require('./routes/performanceRoutes');
+const reportsRoutes = require('./routes/reportsRoutes');
+const expenseRoutes = require('./routes/expenseRoutes');
+const settingsRoutes = require('./routes/settingsRoutes');
+const activityLogRoutes = require('./routes/activityLogRoutes');
+const publicRoutes = require('./routes/publicRoutes');
+const whatsappRoutes = require('./routes/whatsappRoutes');
+const fieldTrackingRoutes = require('./routes/fieldTrackingRoutes');
+const leadRoutes = require('./routes/leadRoutes');
 
 const routeList = [
   ['/auth', authRoutes],
@@ -285,9 +329,22 @@ const routeList = [
   ['/documents', documentRoutes],
   ['/payroll', payrollRoutes],
   ['/employee', employeePortalRoutes],
+  ['/notifications', notificationRoutes],
+  ['/activity-logs', activityLogRoutes],
   ['/announcements', announcementRoutes],
   ['/ai', aiRoutes],
-  ['/social', socialRoutes]
+  ['/social', socialRoutes],
+  ['/recruitment', recruitmentRoutes],
+  ['/assets', assetRoutes],
+  ['/offboarding', offboardingRoutes],
+  ['/performance', performanceRoutes],
+  ['/reports', reportsRoutes],
+  ['/expenses', expenseRoutes],
+  ['/settings', settingsRoutes],
+  ['/public', publicRoutes],
+  ['/whatsapp', whatsappRoutes],
+  ['/field-team', fieldTrackingRoutes],
+  ['/leads', leadRoutes],
 ];
 
 // Mount on both /<path> and /api/<path> to support cPanel Passenger Base URL (/api) and standard reverse proxies

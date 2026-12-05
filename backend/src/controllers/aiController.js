@@ -5,6 +5,9 @@
 const aiService = require('../services/ai/aiService');
 const conversationService = require('../services/ai/conversationService');
 const db = require('../config/db');
+const briefingService = require('../services/ai/briefingService');
+const autopilot = require('../services/automation/autopilot');
+const { logAiAction } = require('../services/ai/auditLogger');
 
 class AiController {
   /**
@@ -12,9 +15,10 @@ class AiController {
    */
   async handleCommand(req, res, next) {
     try {
-      const { command, conversation_id, conversationId } = req.body;
+      const { command, message, query, text, conversation_id, conversationId } = req.body;
+      const cmdText = command || message || query || text;
 
-      if (!command || !command.trim()) {
+      if (!cmdText || !cmdText.trim()) {
         return res.status(400).json({
           success: false,
           message: 'Please provide a natural language command.'
@@ -22,9 +26,14 @@ class AiController {
       }
 
       const activeConvId = conversation_id || conversationId || null;
-      const result = await aiService.processCommand(command.trim(), req.user, activeConvId);
+      const result = await aiService.processCommand(cmdText.trim(), req.user, activeConvId);
       const httpStatus = result.status || (result.success === false ? 400 : 200);
-      return res.status(httpStatus).json(result);
+      const replyText = result.reply || result.message || result.confirmation_prompt || (result.data && result.data.message) || '';
+      return res.status(httpStatus).json({
+        success: result.success !== false,
+        ...result,
+        reply: replyText
+      });
     } catch (error) {
       next(error);
     }
@@ -264,6 +273,71 @@ class AiController {
       }
       next(error);
     }
+  }
+
+  /**
+   * Stella daily briefing: ranked to-do list with one-click actions
+   */
+  async getBriefing(req, res, next) {
+    try {
+      const data = await briefingService.getBriefing(req.user);
+      return res.status(200).json({ success: true, data });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  /**
+   * Run a one-click briefing action (bulk approve low-risk leaves, punch reminders)
+   */
+  async runBriefingAction(req, res, next) {
+    try {
+      const action = String(req.body?.action || '');
+      const result = await briefingService.runAction(req.user, action);
+      await logAiAction({
+        organizationId: req.user.organization_id,
+        userId: req.user.id,
+        userRole: req.user.roles?.[0],
+        originalCommand: `[briefing] ${action}`,
+        intent: action,
+        toolName: `briefing.${action}`,
+        status: result.success ? 'success' : 'failed',
+        confirmationStatus: 'confirmed',
+        result,
+        errorMessage: result.success ? null : result.message
+      });
+      return res.status(result.status || 200).json(result);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  /** Stella autopilot: which routine follow-ups run on their own, and when they last ran. */
+  async getAutopilot(req, res, next) {
+    try {
+      res.json({ success: true, data: await autopilot.describe(req.user.organization_id) });
+    } catch (error) { next(error); }
+  }
+
+  async updateAutopilot(req, res, next) {
+    try {
+      await autopilot.saveSettings(req.user.organization_id, req.body || {}, req.user.id);
+      res.json({ success: true, message: 'Autopilot updated', data: await autopilot.describe(req.user.organization_id) });
+    } catch (error) { next(error); }
+  }
+
+  /** Run one scheduled job now (does not count as today's automatic run). */
+  async runAutopilotJob(req, res, next) {
+    try {
+      const run = autopilot.RUNNERS[req.params.key];
+      if (!run) return res.status(404).json({ success: false, message: 'Unknown autopilot job' });
+      const result = await run(req.user.organization_id);
+      await logAiAction({
+        userId: req.user.id, organizationId: req.user.organization_id, userRole: req.user.roles?.[0],
+        intent: `autopilot_${req.params.key}`, toolName: 'autopilot', status: 'success', result: { message: result }
+      });
+      res.json({ success: true, message: result || 'Done' });
+    } catch (error) { next(error); }
   }
 }
 

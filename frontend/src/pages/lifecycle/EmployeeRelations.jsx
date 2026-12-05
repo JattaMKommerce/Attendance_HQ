@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { AlertTriangle, Search, Plus, X, FileText, CheckCircle, Clock, ArrowLeft } from 'lucide-react';
 import { fetchLifecycleContext } from './lifecycleHelper';
 import EmployeePicker from '../../components/common/EmployeePicker';
+import { sendNotification } from '../../services/notificationApi';
 
 const INITIAL_RELATIONS_DATA = [];
 
@@ -92,6 +93,7 @@ export default function EmployeeRelations() {
 
     const newRecord = {
       id: empCode,
+      rawId: emp?.id,
       name: empName,
       department: emp?.department || formData.department || 'Operations',
       caseId: `ER-${new Date().getFullYear()}-${randomCaseNum}`,
@@ -103,12 +105,36 @@ export default function EmployeeRelations() {
       assignedTo: formData.assignedTo
     };
 
+    if (emp?.id) {
+      sendNotification({
+        employee_id: emp.id,
+        title: `Employee Relations Notice: ${formData.caseType} ⚖️`,
+        message: `Case ${newRecord.caseId}: ${formData.reason}. Please contact HR Relations if you have any questions.`,
+        type: 'employee_relations',
+        action_url: '/app/employee/profile'
+      });
+    }
+
     setTableData(prev => [newRecord, ...prev]);
     setShowModal(false);
-    showAlert(`Success: Case ${newRecord.caseId} recorded for ${empName}!`);
+    showAlert(`Success: Case ${newRecord.caseId} recorded & employee notified!`);
   };
 
   const handleCaseAction = (empId, newStatus) => {
+    const targetItem = tableData.find(item => item.id === empId);
+    const targetEmp = employees.find(e => e.employee_code === empId || e.id?.toString() === empId?.toString() || e.name === empId);
+    const dbEmpId = targetItem?.rawId || targetEmp?.id;
+
+    if (dbEmpId) {
+      sendNotification({
+        employee_id: dbEmpId,
+        title: `Employee Relations: ${newStatus} ⚖️`,
+        message: `Case ${targetItem?.caseId || 'Update'}: Status has been updated to "${newStatus}".`,
+        type: 'employee_relations',
+        action_url: '/app/employee/profile'
+      });
+    }
+
     setTableData(prev => prev.map(item => {
       if (item.id === empId) {
         return { ...item, status: newStatus };
@@ -120,7 +146,7 @@ export default function EmployeeRelations() {
       setSelectedEmp(prev => ({ ...prev, status: newStatus }));
     }
 
-    showAlert(`Case status updated to "${newStatus}"!`);
+    showAlert(`Case status updated to "${newStatus}" & employee notified!`);
   };
 
   const showAlert = (msg) => {

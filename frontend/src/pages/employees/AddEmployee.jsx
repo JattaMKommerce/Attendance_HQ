@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ArrowLeft, Save, Plus, Trash2, IndianRupee, Building2, CheckCircle, Send, RefreshCw, Copy, Check, Mail, ExternalLink, AlertTriangle } from 'lucide-react';
-import { createEmployee, getLookups, uploadPhoto, uploadDocument, uploadResume, resendInvitation } from '../../services/employeeApi';
+import { createEmployee, getLookups, uploadPhoto, uploadDocument, uploadResume, resendInvitation, createDepartment, createDesignation } from '../../services/employeeApi';
 import { getIndiaStatesList, getCitiesForIndiaState } from '../../utils/geoService';
 import FileUploader from '../../components/common/FileUploader';
 import '../../styles/components.css';
@@ -46,6 +46,13 @@ const AddEmployee = () => {
   const [loadingAction, setLoadingAction] = useState(null); // 'save' | 'email'
   const [lookups, setLookups] = useState({ departments: [], designations: [], managers: [] });
   const [lookupsError, setLookupsError] = useState(null);
+  const [lookupsLoading, setLookupsLoading] = useState(true);
+  const [newDeptInput, setNewDeptInput] = useState('');
+  const [showAddDept, setShowAddDept] = useState(false);
+  const [addingDept, setAddingDept] = useState(false);
+  const [newDesigInput, setNewDesigInput] = useState('');
+  const [showAddDesig, setShowAddDesig] = useState(false);
+  const [addingDesig, setAddingDesig] = useState(false);
   const [error, setError] = useState(null);
   const [createdSuccess, setCreatedSuccess] = useState(null);
   const [resendingEmail, setResendingEmail] = useState(false);
@@ -66,6 +73,13 @@ const AddEmployee = () => {
     department_id: '', designation_id: '', manager_id: '',
     current_address: '', permanent_address: '',
     emergency_contact_name: '', emergency_contact_phone: '',
+    emergency_contact_relationship: '',
+    emergency_contact_2_name: '', emergency_contact_2_phone: '',
+    emergency_contact_2_relationship: '',
+    shift_name: 'General Day Shift', shift_start_time: '09:30:00', shift_end_time: '18:30:00',
+    nominee_name: '', nominee_relationship: '', nominee_dob: '',
+    pan_number: '', aadhaar_number: '', passport_number: '',
+    work_location: '', probation_period_days: '90', esi_number: '', pf_applicable: true,
     uan_number: '', experience_type: 'fresher',
     terms_accepted: false, profile_image_url: null, resume_url: null,
     office_state: '', office_city: '',
@@ -89,6 +103,7 @@ const AddEmployee = () => {
 
   useEffect(() => {
     const fetchLookups = async () => {
+      setLookupsLoading(true);
       try {
         const res = await getLookups();
         if (res.success) {
@@ -99,10 +114,54 @@ const AddEmployee = () => {
       } catch (err) {
         console.error('Lookups error:', err);
         setLookupsError(`Dropdown error: ${err.response?.data?.message || err.message}`);
+      } finally {
+        setLookupsLoading(false);
       }
     };
     fetchLookups();
   }, []);
+
+  const handleAddNewDepartment = async () => {
+    if (!newDeptInput.trim()) return;
+    setAddingDept(true);
+    try {
+      const res = await createDepartment({ name: newDeptInput.trim() });
+      if (res.success && res.data) {
+        setLookups(prev => ({
+          ...prev,
+          departments: [...prev.departments, res.data].sort((a, b) => a.name.localeCompare(b.name))
+        }));
+        setFormData(prev => ({ ...prev, department_id: res.data.id }));
+        setNewDeptInput('');
+        setShowAddDept(false);
+      }
+    } catch (err) {
+      setError(err.response?.data?.message || 'Failed to create department');
+    } finally {
+      setAddingDept(false);
+    }
+  };
+
+  const handleAddNewDesignation = async () => {
+    if (!newDesigInput.trim()) return;
+    setAddingDesig(true);
+    try {
+      const res = await createDesignation({ name: newDesigInput.trim() });
+      if (res.success && res.data) {
+        setLookups(prev => ({
+          ...prev,
+          designations: [...prev.designations, res.data].sort((a, b) => a.name.localeCompare(b.name))
+        }));
+        setFormData(prev => ({ ...prev, designation_id: res.data.id }));
+        setNewDesigInput('');
+        setShowAddDesig(false);
+      }
+    } catch (err) {
+      setError(err.response?.data?.message || 'Failed to create designation');
+    } finally {
+      setAddingDesig(false);
+    }
+  };
 
   const handleChange = (e) => {
     const { name, value, type, checked } = e.target;
@@ -250,7 +309,8 @@ const AddEmployee = () => {
       setError('Phone number is required.');
       setLoading(false); setLoadingAction(null); return;
     }
-    if (!/^[6-9]\d{9}$/.test(formData.phone.replace(/\s/g, ''))) {
+    const cleanPhone = formData.phone.trim().replace(/[\s\-\(\)]/g, '').replace(/^(\+91|91|0)/, '');
+    if (!/^[6-9]\d{9}$/.test(cleanPhone)) {
       setError('Please enter a valid 10-digit Indian mobile number.');
       setLoading(false); setLoadingAction(null); return;
     }
@@ -889,8 +949,118 @@ const AddEmployee = () => {
             </div>
             <div className="input-group"><label className="input-label">Current Address <span style={{color:'var(--danger)'}}>*</span></label><textarea name="current_address" className="input-control" value={formData.current_address} onChange={handleChange} rows="2" placeholder="Full current residential address" /></div>
             <div className="input-group"><label className="input-label">Permanent Address</label><textarea name="permanent_address" className="input-control" value={formData.permanent_address} onChange={handleChange} rows="2" placeholder="Leave blank if same as current" /></div>
-            <div className="input-group"><label className="input-label">Emergency Contact Name <span style={{color:'var(--danger)'}}>*</span></label><input type="text" name="emergency_contact_name" className="input-control" value={formData.emergency_contact_name} onChange={handleChange} placeholder="Full name of emergency contact" /></div>
-            <div className="input-group"><label className="input-label">Emergency Contact Phone <span style={{color:'var(--danger)'}}>*</span></label><input type="tel" name="emergency_contact_phone" className="input-control" value={formData.emergency_contact_phone} onChange={handleChange} placeholder="10-digit mobile number" maxLength={10} /></div>
+            <div className="input-group"><label className="input-label">Emergency Contact 1 Name <span style={{color:'var(--danger)'}}>*</span></label><input type="text" name="emergency_contact_name" className="input-control" value={formData.emergency_contact_name} onChange={handleChange} placeholder="Full name of primary emergency contact" /></div>
+            <div className="input-group"><label className="input-label">Emergency Contact 1 Phone <span style={{color:'var(--danger)'}}>*</span></label><input type="tel" name="emergency_contact_phone" className="input-control" value={formData.emergency_contact_phone} onChange={handleChange} placeholder="10-digit mobile number" maxLength={10} /></div>
+            <div className="input-group">
+              <label className="input-label">Emergency Contact 1 Relationship</label>
+              <select name="emergency_contact_relationship" className="input-control" value={formData.emergency_contact_relationship} onChange={handleChange}>
+                <option value="">Select Relationship</option>
+                <option value="Spouse">Spouse</option>
+                <option value="Parent">Parent</option>
+                <option value="Sibling">Sibling</option>
+                <option value="Child">Child</option>
+                <option value="Friend">Friend</option>
+                <option value="Other">Other</option>
+              </select>
+            </div>
+            <div className="input-group"><label className="input-label">Emergency Contact 2 Name</label><input type="text" name="emergency_contact_2_name" className="input-control" value={formData.emergency_contact_2_name} onChange={handleChange} placeholder="Full name of secondary emergency contact" /></div>
+            <div className="input-group"><label className="input-label">Emergency Contact 2 Phone</label><input type="tel" name="emergency_contact_2_phone" className="input-control" value={formData.emergency_contact_2_phone} onChange={handleChange} placeholder="10-digit mobile number" maxLength={10} /></div>
+            <div className="input-group">
+              <label className="input-label">Emergency Contact 2 Relationship</label>
+              <select name="emergency_contact_2_relationship" className="input-control" value={formData.emergency_contact_2_relationship} onChange={handleChange}>
+                <option value="">Select Relationship</option>
+                <option value="Spouse">Spouse</option>
+                <option value="Parent">Parent</option>
+                <option value="Sibling">Sibling</option>
+                <option value="Child">Child</option>
+                <option value="Friend">Friend</option>
+                <option value="Other">Other</option>
+              </select>
+            </div>
+          </div>
+        </div>
+
+        {/* KYC & Identity Details */}
+        <div className="card" style={{ marginBottom: '20px' }}>
+          <div className="card-header"><h3 className="card-title">Identity & KYC Details</h3></div>
+          <div className="card-body" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '16px' }}>
+            <div className="input-group">
+              <label className="input-label">PAN Number</label>
+              <input
+                type="text"
+                name="pan_number"
+                className="input-control"
+                value={formData.pan_number}
+                onChange={(e) => setFormData(prev => ({ ...prev, pan_number: e.target.value.toUpperCase() }))}
+                placeholder="e.g. ABCDE1234F"
+                maxLength={10}
+                style={{ textTransform: 'uppercase', letterSpacing: '1px' }}
+              />
+            </div>
+            <div className="input-group">
+              <label className="input-label">Aadhaar Number</label>
+              <input
+                type="text"
+                name="aadhaar_number"
+                className="input-control"
+                value={formData.aadhaar_number}
+                onChange={handleChange}
+                placeholder="12-digit Aadhaar number"
+                maxLength={12}
+              />
+            </div>
+            <div className="input-group">
+              <label className="input-label">Passport / Voter ID (Optional)</label>
+              <input
+                type="text"
+                name="passport_number"
+                className="input-control"
+                value={formData.passport_number}
+                onChange={(e) => setFormData(prev => ({ ...prev, passport_number: e.target.value.toUpperCase() }))}
+                placeholder="e.g. Z1234567"
+              />
+            </div>
+          </div>
+        </div>
+
+        {/* Nominee Details */}
+        <div className="card" style={{ marginBottom: '20px' }}>
+          <div className="card-header"><h3 className="card-title">Insurance & PF Nominee Details</h3></div>
+          <div className="card-body" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '16px' }}>
+            <div className="input-group">
+              <label className="input-label">Nominee Name</label>
+              <input
+                type="text"
+                name="nominee_name"
+                className="input-control"
+                value={formData.nominee_name}
+                onChange={handleChange}
+                placeholder="Full name of nominee"
+              />
+            </div>
+            <div className="input-group">
+              <label className="input-label">Nominee Relationship</label>
+              <select name="nominee_relationship" className="input-control" value={formData.nominee_relationship} onChange={handleChange}>
+                <option value="">Select Relationship</option>
+                <option value="Spouse">Spouse</option>
+                <option value="Father">Father</option>
+                <option value="Mother">Mother</option>
+                <option value="Son">Son</option>
+                <option value="Daughter">Daughter</option>
+                <option value="Sibling">Sibling</option>
+                <option value="Other">Other</option>
+              </select>
+            </div>
+            <div className="input-group">
+              <label className="input-label">Nominee Date of Birth</label>
+              <input
+                type="date"
+                name="nominee_dob"
+                className="input-control"
+                value={formData.nominee_dob}
+                onChange={handleChange}
+              />
+            </div>
           </div>
         </div>
 
@@ -914,19 +1084,133 @@ const AddEmployee = () => {
             </div>
             <div className="input-group"><label className="input-label">Joining Date <span style={{color:'var(--danger)'}}>*</span></label><input type="date" name="joining_date" className="input-control" value={formData.joining_date} onChange={handleChange} required /></div>
             <div className="input-group">
-              <label className="input-label">Department <span style={{color:'var(--danger)'}}>*</span> {lookups.departments.length === 0 && lookupsError ? '⚠️' : ''}</label>
-              <select name="department_id" className="input-control" value={formData.department_id} onChange={handleChange} required>
-                <option value="">Select Department</option>
-                {lookups.departments.map(d => <option key={d.id} value={d.id}>{d.name}</option>)}
-              </select>
-              {lookups.departments.length === 0 && !lookupsError && <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>Loading...</span>}
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <label className="input-label" style={{ marginBottom: 0 }}>
+                  Department <span style={{ color: 'var(--danger)' }}>*</span>
+                </label>
+                <button
+                  type="button"
+                  onClick={() => setShowAddDept(!showAddDept)}
+                  style={{
+                    background: 'none',
+                    border: 'none',
+                    color: 'var(--primary, #4f46e5)',
+                    fontSize: '12px',
+                    fontWeight: '600',
+                    cursor: 'pointer',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '4px',
+                    padding: '2px 4px'
+                  }}
+                >
+                  <Plus size={13} /> {showAddDept ? 'Cancel' : 'Add New'}
+                </button>
+              </div>
+
+              {showAddDept ? (
+                <div style={{ display: 'flex', gap: '8px', marginTop: '6px' }}>
+                  <input
+                    type="text"
+                    className="input-control"
+                    placeholder="e.g. Quality Assurance"
+                    value={newDeptInput}
+                    onChange={(e) => setNewDeptInput(e.target.value)}
+                    onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); handleAddNewDepartment(); } }}
+                    autoFocus
+                  />
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    onClick={handleAddNewDepartment}
+                    disabled={addingDept || !newDeptInput.trim()}
+                    style={{ whiteSpace: 'nowrap' }}
+                  >
+                    {addingDept ? 'Adding...' : 'Save'}
+                  </button>
+                </div>
+              ) : (
+                <select
+                  name="department_id"
+                  className="input-control"
+                  value={formData.department_id}
+                  onChange={handleChange}
+                  required
+                >
+                  <option value="">Select Department</option>
+                  {lookups.departments.map(d => (
+                    <option key={d.id} value={d.id}>{d.name}</option>
+                  ))}
+                </select>
+              )}
+
+              {lookupsLoading && (
+                <span style={{ fontSize: '12px', color: 'var(--text-muted)' }}>Loading departments...</span>
+              )}
+              {!lookupsLoading && lookups.departments.length === 0 && (
+                <span style={{ fontSize: '12px', color: 'var(--warning, #eab308)' }}>
+                  No departments found. Click "Add New" above to create one.
+                </span>
+              )}
             </div>
+
             <div className="input-group">
-              <label className="input-label">Designation</label>
-              <select name="designation_id" className="input-control" value={formData.designation_id} onChange={handleChange}>
-                <option value="">Select Designation</option>
-                {lookups.designations.map(d => <option key={d.id} value={d.id}>{d.name}</option>)}
-              </select>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <label className="input-label" style={{ marginBottom: 0 }}>Designation</label>
+                <button
+                  type="button"
+                  onClick={() => setShowAddDesig(!showAddDesig)}
+                  style={{
+                    background: 'none',
+                    border: 'none',
+                    color: 'var(--primary, #4f46e5)',
+                    fontSize: '12px',
+                    fontWeight: '600',
+                    cursor: 'pointer',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '4px',
+                    padding: '2px 4px'
+                  }}
+                >
+                  <Plus size={13} /> {showAddDesig ? 'Cancel' : 'Add New'}
+                </button>
+              </div>
+
+              {showAddDesig ? (
+                <div style={{ display: 'flex', gap: '8px', marginTop: '6px' }}>
+                  <input
+                    type="text"
+                    className="input-control"
+                    placeholder="e.g. Lead QA Engineer"
+                    value={newDesigInput}
+                    onChange={(e) => setNewDesigInput(e.target.value)}
+                    onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); handleAddNewDesignation(); } }}
+                    autoFocus
+                  />
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    onClick={handleAddNewDesignation}
+                    disabled={addingDesig || !newDesigInput.trim()}
+                    style={{ whiteSpace: 'nowrap' }}
+                  >
+                    {addingDesig ? 'Adding...' : 'Save'}
+                  </button>
+                </div>
+              ) : (
+                <select
+                  name="designation_id"
+                  className="input-control"
+                  value={formData.designation_id}
+                  onChange={handleChange}
+                >
+                  <option value="">Select Designation</option>
+                  {lookups.designations.map(d => (
+                    <option key={d.id} value={d.id}>{d.name}</option>
+                  ))}
+                </select>
+              )}
             </div>
             <div className="input-group">
               <label className="input-label">Reporting Manager</label>
@@ -948,6 +1232,61 @@ const AddEmployee = () => {
               <select name="experience_type" className="input-control" value={formData.experience_type} onChange={handleChange} required>
                 <option value="fresher">Fresher</option><option value="experienced">Experienced</option>
               </select>
+            </div>
+            <div className="input-group">
+              <label className="input-label">Work Location</label>
+              <select name="work_location" className="input-control" value={formData.work_location} onChange={handleChange}>
+                <option value="">Select Work Location</option>
+                <option value="Onsite">Onsite / Corporate HQ</option>
+                <option value="Remote">Remote / Work from Home</option>
+                <option value="Hybrid">Hybrid</option>
+                <option value="Bangalore">Bangalore Campus</option>
+                <option value="Mumbai">Mumbai Office</option>
+                <option value="Delhi">Delhi NCR</option>
+              </select>
+            </div>
+            <div className="input-group">
+              <label className="input-label">Probation Period (Days)</label>
+              <input
+                type="number"
+                name="probation_period_days"
+                className="input-control"
+                value={formData.probation_period_days}
+                onChange={handleChange}
+                placeholder="e.g. 90"
+                min="0"
+              />
+            </div>
+            <div className="input-group">
+              <label className="input-label">Shift Name</label>
+              <input
+                type="text"
+                name="shift_name"
+                className="input-control"
+                value={formData.shift_name}
+                onChange={handleChange}
+                placeholder="e.g. General Day Shift"
+              />
+            </div>
+            <div className="input-group">
+              <label className="input-label">Shift Start Time</label>
+              <input
+                type="time"
+                name="shift_start_time"
+                className="input-control"
+                value={formData.shift_start_time}
+                onChange={handleChange}
+              />
+            </div>
+            <div className="input-group">
+              <label className="input-label">Shift End Time</label>
+              <input
+                type="time"
+                name="shift_end_time"
+                className="input-control"
+                value={formData.shift_end_time}
+                onChange={handleChange}
+              />
             </div>
           </div>
         </div>
@@ -1070,6 +1409,26 @@ const AddEmployee = () => {
                   <div className="input-group">
                     <label className="input-label">Monthly Paid Leaves</label>
                     <input type="number" name="monthly_paid_leaves" className="input-control" value={formData.monthly_paid_leaves} onChange={handleChange} min="0" />
+                  </div>
+                </div>
+
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '16px', marginBottom: '16px', alignItems: 'center' }}>
+                  <div className="input-group">
+                    <label className="input-label">ESI Number (Optional)</label>
+                    <input type="text" name="esi_number" className="input-control" value={formData.esi_number} onChange={handleChange} placeholder="e.g. 31000123450000001" />
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginTop: '16px' }}>
+                    <input
+                      type="checkbox"
+                      id="pf_applicable_toggle"
+                      name="pf_applicable"
+                      checked={formData.pf_applicable !== false}
+                      onChange={(e) => setFormData(prev => ({ ...prev, pf_applicable: e.target.checked }))}
+                      style={{ width: '18px', height: '18px', cursor: 'pointer' }}
+                    />
+                    <label htmlFor="pf_applicable_toggle" style={{ fontSize: '13.5px', fontWeight: 600, color: 'var(--text-color)', cursor: 'pointer' }}>
+                      Provident Fund (PF) Applicable for this employee
+                    </label>
                   </div>
                 </div>
               </>

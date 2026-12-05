@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { Banknote, Search, X, CheckCircle, Calculator, Clock, Plus, ArrowLeft } from 'lucide-react';
 import { fetchLifecycleContext } from './lifecycleHelper';
 import EmployeePicker from '../../components/common/EmployeePicker';
+import { sendNotification } from '../../services/notificationApi';
 
 const INITIAL_SETTLEMENT_DATA = [];
 
@@ -33,7 +34,7 @@ export default function FinalSettlement() {
     lop: 0,
     assetRecovery: 0,
     otherDeductions: 0,
-    bankAccount: 'HDFC Bank',
+    bankAccount: '',
     duesSummary: 'Salary, Leave Encashment'
   });
 
@@ -64,7 +65,7 @@ export default function FinalSettlement() {
       lop: 0,
       assetRecovery: 0,
       otherDeductions: 0,
-      bankAccount: 'HDFC Bank',
+      bankAccount: '',
       duesSummary: 'Final Salary, Leave Encashment'
     });
     setShowModal(true);
@@ -81,7 +82,7 @@ export default function FinalSettlement() {
         department: emp.department || '',
         salary: gross,
         leaveEncashment: leaveEnc,
-        bankAccount: emp.bank_account_no ? `${emp.bank_name || 'Bank'} - ${emp.bank_account_no.slice(-4)}` : prev.bankAccount,
+        bankAccount: (emp.account_number || emp.bank_account_no) ? `${emp.bank_name || 'Bank'} - ${String(emp.account_number || emp.bank_account_no).slice(-4)}` : '',
         duesSummary: 'Final Salary, Leave Encashment'
       }));
     } else {
@@ -111,6 +112,7 @@ export default function FinalSettlement() {
 
     const newRecord = {
       id: empCode,
+      rawId: emp?.id,
       name: empName,
       department: emp?.department || formData.department || 'Operations',
       lastWorkingDay: formData.lastWorkingDay,
@@ -127,12 +129,36 @@ export default function FinalSettlement() {
       assetRecovery: `₹${Number(formData.assetRecovery).toLocaleString('en-IN')}`
     };
 
+    if (emp?.id) {
+      sendNotification({
+        employee_id: emp.id,
+        title: `Full & Final Settlement Statement Ready 💳`,
+        message: `Net settlement amount of ${newRecord.amount} has been calculated and sent for review.`,
+        type: 'settlement',
+        action_url: '/app/employee/payslips'
+      });
+    }
+
     setTableData(prev => [newRecord, ...prev]);
     setShowModal(false);
-    showAlert(`Success: Full & Final Settlement calculated for ${empName} (${newRecord.amount})!`);
+    showAlert(`Success: Full & Final Settlement calculated & employee notified (${newRecord.amount})!`);
   };
 
   const handleSettlementAction = (empId, newStatus) => {
+    const targetItem = tableData.find(item => item.id === empId);
+    const targetEmp = employees.find(e => e.employee_code === empId || e.id?.toString() === empId?.toString() || e.name === empId);
+    const dbEmpId = targetItem?.rawId || targetEmp?.id;
+
+    if (dbEmpId) {
+      sendNotification({
+        employee_id: dbEmpId,
+        title: `Settlement Status: ${newStatus} 💳`,
+        message: `Your Full & Final Settlement has been marked as "${newStatus}".`,
+        type: 'settlement',
+        action_url: '/app/employee/payslips'
+      });
+    }
+
     setTableData(prev => prev.map(item => {
       if (item.id === empId) {
         return { ...item, status: newStatus };
@@ -144,7 +170,7 @@ export default function FinalSettlement() {
       setSelectedEmp(prev => ({ ...prev, status: newStatus }));
     }
 
-    showAlert(`Settlement status updated to "${newStatus}"!`);
+    showAlert(`Settlement status updated to "${newStatus}" & employee notified!`);
   };
 
   const handleMarkAllPendingAsPaid = () => {
@@ -485,7 +511,7 @@ export default function FinalSettlement() {
                   <h4 style={{ margin: '0 0 16px 0', borderBottom: '1px solid #e2e8f0', paddingBottom: '8px' }}>Payment Info</h4>
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', fontSize: '13px' }}>
                      <div><strong style={{ color: '#64748b' }}>Last Working Day:</strong> {selectedEmp.lastWorkingDay}</div>
-                     <div><strong style={{ color: '#64748b' }}>Bank Account:</strong> {selectedEmp.bankAccount || 'HDFC - 4821'}</div>
+                     <div><strong style={{ color: '#64748b' }}>Bank Account:</strong> {selectedEmp.bankAccount || 'Not on file'}</div>
                      <div>
                        <strong style={{ color: '#64748b' }}>Payment Status:</strong>{' '}
                        <span style={{ padding: '2px 8px', borderRadius: '4px', fontSize: '12px', background: selectedEmp.status === 'Completed' ? '#dcfce7' : selectedEmp.status === 'Approved' ? '#ecfdf5' : '#fef3c7', color: selectedEmp.status === 'Completed' ? '#059669' : selectedEmp.status === 'Approved' ? '#047857' : '#d97706', fontWeight: 600 }}>

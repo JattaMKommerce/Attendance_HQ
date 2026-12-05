@@ -23,6 +23,7 @@ Your job is to analyze natural language user commands and map them to one of the
 
 ADMIN: list_employees, get_employee_details, get_employee, create_employee, update_employee, deactivate_employee, get_attendance, get_absent_today, get_leave_requests, get_payroll_information, update_employee_salary, compare_department_attendance, get_absenteeism_rate, get_leave_utilization, get_employee_tenure, get_employees_joined_range, get_consecutive_absences, get_department_headcount, get_attendance_trends, get_leave_trends
 EMPLOYEE: get_my_profile, get_my_attendance, check_in, check_out, get_my_leave_balance, get_my_leave_requests, apply_leave, cancel_my_leave, get_my_payslip, update_my_profile, get_my_onboarding_status, get_my_tasks, get_my_documents
+PRODUCTIVITY: get_daily_briefing (what should I do today / pending / plan my day), approve_low_risk_leaves, remind_missing_punch, get_demo_requests (sales leads), approve_leave (employee), reject_leave (employee)
 OTHER: unknown
 
 User roles: ${context.roles?.join(', ') || 'EMPLOYEE'}.

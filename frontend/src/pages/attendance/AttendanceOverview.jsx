@@ -2,8 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { 
   Calendar, Search, AlertCircle, Clock, CheckSquare, 
-  Users, CheckCircle, XCircle, Download, 
-  Eye, Filter, X, QrCode, ArrowLeft
+  Users, CheckCircle, XCircle, Eye, Filter, X, QrCode, ArrowLeft
 } from 'lucide-react';
 import { attendanceApi } from '../../services/attendanceApi';
 import api from '../../services/api';
@@ -14,6 +13,7 @@ import LeaveHolidays from '../leave/LeaveHolidays';
 import './AttendanceDashboard.css';
 import './Attendance.css';
 
+import ExportMenu from '../../components/common/ExportMenu';
 const AttendanceOverview = () => {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
@@ -56,35 +56,17 @@ const AttendanceOverview = () => {
   const [selectedIssue, setSelectedIssue] = useState(null);
   const [showQrModal, setShowQrModal] = useState(false);
 
-  const exportToCSV = () => {
-    if (tableData.length === 0) return;
-    const headers = ['Employee ID', 'Name', 'Department', 'Shift', 'Check In', 'Check Out', 'Hours', 'Status'];
-    const csvRows = [headers.join(',')];
-    tableData.forEach(row => {
-      const hours = row.work_duration_minutes ? `${Math.floor(row.work_duration_minutes/60)}h ${row.work_duration_minutes%60}m` : '';
-      const cleanShift = row.shift_name ? row.shift_name.replace(/\s*\(.*?\)/, '') : '';
-      const statusText = row.status === 'not_marked' ? 'No Record' : row.status;
-      csvRows.push([
-        row.employee_code,
-        `${row.first_name} ${row.last_name}`,
-        row.department_name || '',
-        cleanShift,
-        row.check_in_time || '',
-        row.check_out_time || '',
-        hours,
-        statusText
-      ].map(val => `"${val}"`).join(','));
-    });
-    
-    const csvString = csvRows.join('\n');
-    const blob = new Blob([csvString], { type: 'text/csv' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `Attendance_${date}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
-  };
+  const exportColumns = [
+    { key: 'employee_code', label: 'Employee ID' },
+    { key: 'name', label: 'Name', value: (r) => `${r.first_name || ''} ${r.last_name || ''}`.trim() },
+    { key: 'department_name', label: 'Department' },
+    { key: 'shift_name', label: 'Shift', format: (v) => (v ? v.replace(/\s*\(.*?\)/, '') : '') },
+    { key: 'check_in_time', label: 'Check In' },
+    { key: 'check_out_time', label: 'Check Out' },
+    { key: 'hours', label: 'Hours', value: (r) => (r.work_duration_minutes ? `${Math.floor(r.work_duration_minutes / 60)}h ${r.work_duration_minutes % 60}m` : '') },
+    { key: 'status', label: 'Status', format: (v) => (v === 'not_marked' ? 'No Record' : v || '') }
+  ];
+
 
   // Lookups for filters
   const [departments, setDepartments] = useState([]);
@@ -271,10 +253,13 @@ const AttendanceOverview = () => {
             <QrCode size={16} color="#2563eb" />
             <span>Office QR Standee</span>
           </button>
-          <button className="att-export-btn" onClick={exportToCSV}>
-            <Download size={16} />
-            Export Report
-          </button>
+          <ExportMenu
+            title="Attendance"
+            subtitle={date}
+            fileName={`Attendance_${date}`}
+            columns={exportColumns}
+            rows={tableData}
+          />
         </div>
       </div>
 

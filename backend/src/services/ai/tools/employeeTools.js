@@ -3,6 +3,7 @@
  */
 
 const db = require('../../../config/db');
+const { invalidateAuthCache } = require('../../../middleware/authMiddleware');
 const employeeService = require('../../employeeService');
 
 /**
@@ -153,6 +154,7 @@ async function deactivateEmployee(organizationId, employee, userId) {
   // Also deactivate associated user account if present
   if (employee.user_id) {
     await db.query('UPDATE users SET status = "inactive" WHERE id = ?', [employee.user_id]);
+    invalidateAuthCache(employee.user_id);
   }
 
   return {

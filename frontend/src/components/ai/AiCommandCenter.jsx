@@ -27,6 +27,7 @@ export default function AiCommandCenter({ className = '', onActionComplete, onCl
   const { user } = useContext(AuthContext);
   const [command, setCommand] = useState('');
   const [loading, setLoading] = useState(false);
+  const [loadingThread, setLoadingThread] = useState(false);
   const [conversation, setConversation] = useState([]);
   const [conversationId, setConversationId] = useState(null);
   const [suggestions, setSuggestions] = useState([]);
@@ -116,7 +117,7 @@ export default function AiCommandCenter({ className = '', onActionComplete, onCl
   // Load a specific conversation thread by ID
   const loadConversationThread = useCallback(async (targetId) => {
     if (!targetId) return;
-    setLoading(true);
+    setLoadingThread(true);
     try {
       const res = await aiApi.getConversationMessages(targetId);
       if (res.success) {
@@ -131,7 +132,7 @@ export default function AiCommandCenter({ className = '', onActionComplete, onCl
       setConversationId(null);
       setConversation([]);
     } finally {
-      setLoading(false);
+      setLoadingThread(false);
     }
   }, []);
 
@@ -208,7 +209,7 @@ export default function AiCommandCenter({ className = '', onActionComplete, onCl
   // Handle creating a brand-new conversation thread
   const handleNewConversation = async () => {
     try {
-      setLoading(true);
+      setLoadingThread(true);
       const res = await aiApi.createConversation('New Conversation');
       if (res.success && res.data) {
         const newId = res.data.id;
@@ -224,7 +225,7 @@ export default function AiCommandCenter({ className = '', onActionComplete, onCl
     } catch (err) {
       console.error('Failed to create new conversation:', err);
     } finally {
-      setLoading(false);
+      setLoadingThread(false);
     }
   };
 
@@ -671,6 +672,12 @@ export default function AiCommandCenter({ className = '', onActionComplete, onCl
               placeholder="Ask Stella to manage employees, attendance, leave, or payroll..."
               value={command}
               onChange={(e) => setCommand(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.shiftKey) {
+                  e.preventDefault();
+                  handleSubmit(e);
+                }
+              }}
               disabled={loading}
               autoFocus
             />

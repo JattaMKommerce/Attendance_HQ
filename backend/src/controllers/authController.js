@@ -1,4 +1,5 @@
 const authService = require('../services/authService');
+const otpService = require('../services/otpService');
 
 class AuthController {
   async login(req, res, next) {
@@ -33,6 +34,30 @@ class AuthController {
          return res.status(401).json({ success: false, message: error.message });
       }
       return res.status(500).json({ success: false, message: error.message || 'Login failed. Please check server logs.' });
+    }
+  }
+
+  /** Phone / Employee ID / email -> one-time code sent by SMS, WhatsApp or email. */
+  async requestOtp(req, res, next) {
+    try {
+      const identifier = req.body?.identifier || req.body?.phone;
+      if (!identifier) return res.status(400).json({ success: false, message: 'Enter your mobile number or Employee ID' });
+      const data = await otpService.request(identifier, req.ip);
+      const where = data.sent_to.map(s => `${s.channel === 'sms' ? 'SMS' : s.channel === 'whatsapp' ? 'WhatsApp' : 'email'} ${s.to}`).join(', ');
+      res.json({ success: true, message: where ? `Code sent by ${where}` : 'Development mode: code shown on screen', data });
+    } catch (err) {
+      if (err.status) return res.status(err.status).json({ success: false, message: err.message, retry_after: err.retry_after });
+      next(err);
+    }
+  }
+
+  async verifyOtp(req, res, next) {
+    try {
+      const result = await otpService.verify(req.body?.challenge, req.body?.code, req.ip, req.headers['user-agent']);
+      res.json({ success: true, message: 'Login successful', data: result });
+    } catch (err) {
+      if (err.status) return res.status(err.status).json({ success: false, message: err.message });
+      next(err);
     }
   }
 
@@ -110,8 +135,14 @@ class AuthController {
         data: {}
       });
     } catch (error) {
-      if (error.message === 'Email is already in use') {
-        return res.status(409).json({ success: false, message: error.message });
+      if (
+        error.status === 409 ||
+        error.code === 'ER_DUP_ENTRY' ||
+        error.errno === 1062 ||
+        error.message === 'Email is already in use' ||
+        (error.message && error.message.toLowerCase().includes('duplicate entry'))
+      ) {
+        return res.status(409).json({ success: false, message: 'Email is already in use' });
       }
       next(error);
     }

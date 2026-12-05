@@ -68,5 +68,15 @@ LimitRequestBody 52428800
   ExpiresByType application/manifest+json "access plus 1 day"
 </IfModule>
 
+# ------------------------------------------------------------------------------
+# Android APK MIME Type & Direct Download Configuration
+# ------------------------------------------------------------------------------
+AddType application/vnd.android.package-archive .apk
+<FilesMatch "\.apk$">
+  ForceType application/vnd.android.package-archive
+  Header set Content-Disposition "attachment; filename=\"jmk-hrms.apk\""
+  Header set Cache-Control "no-cache, no-store, must-revalidate"
+</FilesMatch>
+
 # Default Charset
 AddDefaultCharset UTF-8

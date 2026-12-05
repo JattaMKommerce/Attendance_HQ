@@ -6,6 +6,14 @@ const upload = require('../middleware/uploadMiddleware');
 
 // Apply auth middleware to all employee portal routes
 router.use(authenticate);
+router.use(async (req, res, next) => {
+  try {
+    await employeePortalController.resolveEmployeeId(req);
+  } catch (e) {
+    console.warn('[EmployeePortal] Error resolving employee id:', e.message);
+  }
+  next();
+});
 
 // Aggregated Dashboard
 router.get('/dashboard', employeePortalController.getDashboard);
@@ -17,6 +25,7 @@ router.post('/photo', upload.single('photo'), employeePortalController.uploadMyP
 
 // Attendance
 router.get('/attendance/today', employeePortalController.getTodayAttendance);
+router.get('/attendance/punch-policy', employeePortalController.getPunchPolicy);
 router.post('/attendance/check-in', employeePortalController.checkIn);
 router.post('/attendance/check-out', employeePortalController.checkOut);
 router.get('/attendance', employeePortalController.getMyAttendanceHistory);
@@ -48,11 +57,21 @@ router.patch('/notifications/read-all', employeePortalController.markAllNotifica
 // Directory
 router.get('/directory', employeePortalController.getDirectory);
 
+// Team Text Chat
+router.get('/chat/messages', employeePortalController.getChatMessages);
+router.post('/chat/messages', employeePortalController.sendChatMessage);
+
 // Settings
 router.post('/change-password', employeePortalController.changePassword);
 
 // Shifts & Holidays
 router.get('/shift', employeePortalController.getMyShift);
 router.get('/holidays', employeePortalController.getHolidays);
+
+// Field location sharing (only stored while punched in, with the employee's consent)
+const fieldTrackingController = require('../controllers/fieldTrackingController');
+router.get('/location/status', fieldTrackingController.myStatus);
+router.post('/location/consent', fieldTrackingController.consent);
+router.post('/location/pings', fieldTrackingController.submitPings);
 
 module.exports = router;

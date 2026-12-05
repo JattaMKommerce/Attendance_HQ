@@ -51,11 +51,23 @@ class HolidayController {
         return res.status(400).json({ success: false, message: 'Name, Date, and Type are required.' });
       }
 
-      // Check if a holiday already exists on this date for this organization
-      const [existing] = await db.query(`
-        SELECT id FROM holidays 
-        WHERE organization_id = ? AND (holiday_date = ? OR name = ?)
-      `, [organizationId, holiday_date, name]);
+      // One holiday per date. The same name in the same year is treated as a date correction;
+      // the same name in another year (Diwali 2026 vs 2027) is a separate holiday.
+      const [sameDate] = await db.query(
+        'SELECT id, name FROM holidays WHERE organization_id = ? AND holiday_date = ? LIMIT 1',
+        [organizationId, holiday_date]
+      );
+      if (sameDate.length && sameDate[0].name.trim().toLowerCase() !== String(name).trim().toLowerCase()) {
+        return res.status(409).json({
+          success: false,
+          message: `${holiday_date} is already a holiday (${sameDate[0].name}). Edit that holiday instead.`
+        });
+      }
+      const [sameNameYear] = sameDate.length ? [sameDate] : await db.query(
+        'SELECT id FROM holidays WHERE organization_id = ? AND name = ? AND YEAR(holiday_date) = YEAR(?) LIMIT 1',
+        [organizationId, name, holiday_date]
+      );
+      const existing = sameNameYear;
 
       if (existing.length > 0) {
         await db.query(`
@@ -75,6 +87,18 @@ class HolidayController {
         INSERT INTO holidays (organization_id, name, holiday_date, description, type, location, is_active)
         VALUES (?, ?, ?, ?, ?, ?, ?)
       `, [organizationId, name, holiday_date, description || '', type, location || 'All', is_active !== false]);
+
+      try {
+        const notificationService = require('../services/notificationService');
+        await notificationService.notifyOrganization(organizationId, {
+          title: `New Holiday Declared: ${name} 🌴`,
+          message: `${name} has been added for ${holiday_date} (${type || 'Official'}). Check your holiday calendar.`,
+          type: 'holiday',
+          actionUrl: '/app/employee/leave'
+        });
+      } catch (notifErr) {
+        console.warn('[HolidayController] Failed to notify organization of new holiday:', notifErr.message);
+      }
 
       res.status(201).json({
         success: true,
@@ -121,6 +145,18 @@ class HolidayController {
         WHERE id = ? AND organization_id = ?
       `, [name, holiday_date, description || '', type, location || 'All', is_active !== false, id, organizationId]);
 
+      try {
+        const notificationService = require('../services/notificationService');
+        await notificationService.notifyOrganization(organizationId, {
+          title: `Holiday Schedule Updated: ${name} 🌴`,
+          message: `${name} has been rescheduled or updated for ${holiday_date}. Check your holiday calendar.`,
+          type: 'holiday',
+          actionUrl: '/app/employee/leave'
+        });
+      } catch (notifErr) {
+        console.warn('[HolidayController] Failed to notify organization of updated holiday:', notifErr.message);
+      }
+
       res.status(200).json({
         success: true,
         message: 'Holiday updated successfully'
@@ -157,33 +193,58 @@ class HolidayController {
       const organizationId = req.user.organization_id;
       const targetYear = parseInt(req.body.year, 10) || new Date().getFullYear();
 
-      const indianHolidaysTemplate = [
-        { name: 'Republic Day', date: `${targetYear}-01-26`, type: 'National', desc: 'National Holiday celebrating the Constitution of India' },
-        { name: 'Maha Shivratri', date: `${targetYear}-02-15`, type: 'Festival', desc: 'Celebration of Lord Shiva' },
-        { name: 'Holi (Festival of Colors)', date: `${targetYear}-03-04`, type: 'Festival', desc: 'Festival of Colors and Spring' },
-        { name: 'Id-ul-Fitr (Ramzan Eid)', date: `${targetYear}-03-20`, type: 'Festival', desc: 'Islamic festival marking the end of Ramadan' },
-        { name: 'Mahavir Jayanti', date: `${targetYear}-03-31`, type: 'Gazetted', desc: 'Birth anniversary of Lord Mahavira' },
-        { name: 'Good Friday', date: `${targetYear}-04-03`, type: 'Gazetted', desc: 'Christian holiday commemorating the crucifixion of Jesus' },
-        { name: 'Dr. B.R. Ambedkar Jayanti', date: `${targetYear}-04-14`, type: 'Gazetted', desc: 'Birth anniversary of Dr. B.R. Ambedkar' },
-        { name: 'May Day (Labour Day)', date: `${targetYear}-05-01`, type: 'National', desc: 'International Workers Day' },
-        { name: 'Eid-ul-Adha (Bakrid)', date: `${targetYear}-05-27`, type: 'Festival', desc: 'Feast of the Sacrifice' },
-        { name: 'Muharram', date: `${targetYear}-06-26`, type: 'Gazetted', desc: 'First month of Islamic calendar' },
-        { name: 'Independence Day', date: `${targetYear}-08-15`, type: 'National', desc: 'Indian Independence Day' },
-        { name: 'Milad-un-Nabi (Id-e-Milad)', date: `${targetYear}-08-26`, type: 'Gazetted', desc: 'Birthday of Prophet Muhammad' },
-        { name: 'Ganesh Chaturthi', date: `${targetYear}-09-14`, type: 'Festival', desc: 'Celebration of Lord Ganesha' },
-        { name: 'Mahatma Gandhi Jayanti', date: `${targetYear}-10-02`, type: 'National', desc: 'Birth anniversary of Father of the Nation Mahatma Gandhi' },
-        { name: 'Dussehra (Vijay Dashami)', date: `${targetYear}-10-20`, type: 'Festival', desc: 'Celebration of triumph of Good over Evil' },
-        { name: 'Diwali (Deepavali)', date: `${targetYear}-11-08`, type: 'Festival', desc: 'Festival of Lights' },
-        { name: 'Govardhan Puja / Bhai Dooj', date: `${targetYear}-11-10`, type: 'Festival', desc: 'Post-Diwali Festival' },
-        { name: 'Guru Nanak Jayanti', date: `${targetYear}-11-24`, type: 'Gazetted', desc: 'Birth anniversary of Guru Nanak Dev Ji' },
-        { name: 'Christmas Day', date: `${targetYear}-12-25`, type: 'Festival', desc: 'Celebration of the birth of Jesus Christ' }
+      const FIXED = [
+        ['Republic Day', '01-26', 'National', 'National Holiday celebrating the Constitution of India'],
+        ['Dr. B.R. Ambedkar Jayanti', '04-14', 'Gazetted', 'Birth anniversary of Dr. B.R. Ambedkar'],
+        ['May Day (Labour Day)', '05-01', 'National', 'International Workers Day'],
+        ['Independence Day', '08-15', 'National', 'Indian Independence Day'],
+        ['Mahatma Gandhi Jayanti', '10-02', 'National', 'Birth anniversary of Father of the Nation Mahatma Gandhi'],
+        ['Christmas Day', '12-25', 'Festival', 'Celebration of the birth of Jesus Christ']
       ];
+      // Festivals follow the lunar calendar, so their dates change every year. Add a year here from the
+      // central government list (DoP&T) when it is published; 2027 is from O.M. 12/2/2023-JCA dated 16.07.2026.
+      const MOVING = {
+        2026: {
+          'Maha Shivratri': '02-15', 'Holi (Festival of Colors)': '03-04', 'Id-ul-Fitr (Ramzan Eid)': '03-20',
+          'Mahavir Jayanti': '03-31', 'Good Friday': '04-03', 'Eid-ul-Adha (Bakrid)': '05-27', 'Muharram': '06-26',
+          'Milad-un-Nabi (Id-e-Milad)': '08-26', 'Ganesh Chaturthi': '09-14', 'Dussehra (Vijay Dashami)': '10-20',
+          'Diwali (Deepavali)': '11-08', 'Govardhan Puja / Bhai Dooj': '11-10', 'Guru Nanak Jayanti': '11-24'
+        },
+        2027: {
+          'Maha Shivratri': '03-06', 'Holi (Festival of Colors)': '03-23', 'Id-ul-Fitr (Ramzan Eid)': '03-10',
+          'Mahavir Jayanti': '04-19', 'Good Friday': '03-26', 'Eid-ul-Adha (Bakrid)': '05-17', 'Muharram': '06-16',
+          'Milad-un-Nabi (Id-e-Milad)': '08-15', 'Ganesh Chaturthi': '09-04', 'Dussehra (Vijay Dashami)': '10-09',
+          'Diwali (Deepavali)': '10-29', 'Govardhan Puja / Bhai Dooj': '10-30', 'Guru Nanak Jayanti': '11-14'
+        }
+      };
+      const FESTIVAL_INFO = {
+        'Maha Shivratri': ['Festival', 'Celebration of Lord Shiva'],
+        'Holi (Festival of Colors)': ['Festival', 'Festival of Colors and Spring'],
+        'Id-ul-Fitr (Ramzan Eid)': ['Festival', 'Islamic festival marking the end of Ramadan'],
+        'Mahavir Jayanti': ['Gazetted', 'Birth anniversary of Lord Mahavira'],
+        'Good Friday': ['Gazetted', 'Christian holiday commemorating the crucifixion of Jesus'],
+        'Eid-ul-Adha (Bakrid)': ['Festival', 'Feast of the Sacrifice'],
+        'Muharram': ['Gazetted', 'First month of Islamic calendar'],
+        'Milad-un-Nabi (Id-e-Milad)': ['Gazetted', 'Birthday of Prophet Muhammad'],
+        'Ganesh Chaturthi': ['Festival', 'Celebration of Lord Ganesha'],
+        'Dussehra (Vijay Dashami)': ['Festival', 'Celebration of triumph of Good over Evil'],
+        'Diwali (Deepavali)': ['Festival', 'Festival of Lights'],
+        'Govardhan Puja / Bhai Dooj': ['Festival', 'Post-Diwali Festival'],
+        'Guru Nanak Jayanti': ['Gazetted', 'Birth anniversary of Guru Nanak Dev Ji']
+      };
+
+      const festivals = MOVING[targetYear];
+      const template = [
+        ...FIXED.map(([name, md, type, desc]) => ({ name, date: `${targetYear}-${md}`, type, desc })),
+        ...Object.entries(festivals || {}).map(([name, md]) => ({ name, date: `${targetYear}-${md}`, type: FESTIVAL_INFO[name][0], desc: FESTIVAL_INFO[name][1] }))
+      ].sort((a, b) => a.date.localeCompare(b.date));
 
       let addedCount = 0;
-      for (const h of indianHolidaysTemplate) {
+      for (const h of template) {
+        // Skip a date that already has a holiday, and a holiday already added for this year.
         const [existing] = await db.query(
-          "SELECT id FROM holidays WHERE organization_id = ? AND (holiday_date = ? OR name = ?)",
-          [organizationId, h.date, h.name]
+          'SELECT id FROM holidays WHERE organization_id = ? AND (holiday_date = ? OR (name = ? AND YEAR(holiday_date) = ?)) LIMIT 1',
+          [organizationId, h.date, h.name, targetYear]
         );
         if (existing.length === 0) {
           await db.query(
@@ -192,6 +253,14 @@ class HolidayController {
           );
           addedCount++;
         }
+      }
+
+      if (!festivals) {
+        return res.status(200).json({
+          success: true,
+          message: `Added ${addedCount} fixed-date national holidays for ${targetYear}. Festival dates for ${targetYear} are not loaded yet; add them from the official government list.`,
+          addedCount
+        });
       }
 
       res.status(200).json({

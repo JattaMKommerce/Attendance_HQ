@@ -7,8 +7,10 @@
  */
 
 const db = require('../../../config/db');
+const { istDateOf } = require('../../../utils/istTime');
 const crypto = require('crypto');
 const bcrypt = require('bcryptjs');
+const employeeService = require('../../employeeService');
 
 /**
  * Get onboarding status for self (employee)
@@ -70,11 +72,42 @@ ${taskList}`;
  * 7. Identify and record required documents
  * 8. Configure account access & activation token
  */
+/** A joining date as YYYY-MM-DD from what the AI extracted: '2026-12-05', 'today', 'tomorrow', '5 Dec 2026', '05/12/2026'. */
+function toJoiningDate(value) {
+  const v = String(value || '').trim().toLowerCase();
+  if (!v || v === 'today' || v === 'now' || v === 'immediately') return istDateOf();
+  if (v === 'tomorrow') return istDateOf(new Date(Date.now() + 86400000));
+  if (/^\d{4}-\d{2}-\d{2}$/.test(v)) return v;
+  const dmy = v.match(/^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})$/); // Indian day/month/year
+  if (dmy) return `${dmy[3]}-${dmy[2].padStart(2, '0')}-${dmy[1].padStart(2, '0')}`;
+  const parsed = new Date(`${value} 12:00 UTC`);
+  if (!Number.isNaN(parsed.getTime())) return parsed.toISOString().slice(0, 10);
+  return istDateOf();
+}
+
 async function executeOnboardWorkflow(organizationId, params, userContext) {
   const firstName = params.firstName || (params.name ? params.name.split(' ')[0] : 'Employee');
   const lastName = params.lastName || (params.name ? params.name.split(' ').slice(1).join(' ') : '');
   const email = params.email || `${firstName.toLowerCase()}.${lastName ? lastName.toLowerCase() : 'user'}.${Date.now().toString().slice(-4)}@example.com`;
-  const joiningDate = params.joiningDate || new Date().toISOString().split('T')[0];
+  const joiningDate = toJoiningDate(params.joiningDate);
+
+  const phone = params.phone || params.mobile || null;
+  const emergencyContactName = params.emergencyContactName || params.emergency_contact_name || null;
+  const emergencyContactPhone = params.emergencyContactPhone || params.emergency_contact_phone || null;
+  const emergencyContactRelationship = params.emergencyContactRelationship || params.emergency_contact_relationship || null;
+  const nomineeName = params.nomineeName || params.nominee_name || null;
+  const nomineeRelationship = params.nomineeRelationship || params.nominee_relationship || null;
+  const nomineeDob = params.nomineeDob || params.nominee_dob || null;
+  const panNumber = params.panNumber || params.pan_number || null;
+  const aadhaarNumber = params.aadhaarNumber || params.aadhaar_number || null;
+  const passportNumber = params.passportNumber || params.passport_number || null;
+  const workLocation = params.workLocation || params.work_location || null;
+  const probationPeriodDays = params.probationPeriodDays || params.probation_period_days || null;
+  const pfApplicable = params.pfApplicable !== undefined ? (params.pfApplicable ? 1 : 0) : (params.pf_applicable !== undefined ? (params.pf_applicable ? 1 : 0) : 1);
+  const bankName = params.bankName || params.bank_name || null;
+  const accountNumber = params.accountNumber || params.account_number || null;
+  const ifscCode = params.ifscCode || params.ifsc_code || null;
+  const uanNumber = params.uanNumber || params.uan_number || null;
 
   let departmentId = params.departmentId || params.department_id || null;
   let departmentName = params.departmentName || params.department || 'Engineering';
@@ -176,9 +209,21 @@ async function executeOnboardWorkflow(organizationId, params, userContext) {
     const [empRes] = await connection.query(
       `INSERT INTO employees (
         organization_id, user_id, employee_code, first_name, last_name, email,
+        phone, emergency_contact_name, emergency_contact_phone, emergency_contact_relationship,
+        nominee_name, nominee_relationship, nominee_dob,
+        pan_number, aadhaar_number, passport_number, work_location, probation_period_days, pf_applicable,
+        bank_name, account_number, ifsc_code, uan_number,
         joining_date, employment_type, department_id, designation_id, status
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, 'full_time', ?, ?, 'active')`,
-      [organizationId, userId, employeeCode, firstName, lastName, email, joiningDate, departmentId, designationId]
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'full_time', ?, ?, 'active')`,
+      [
+        organizationId, userId, employeeCode, firstName, lastName, email,
+        phone, emergencyContactName, emergencyContactPhone, emergencyContactRelationship,
+        nomineeName, nomineeRelationship, nomineeDob,
+        panNumber ? panNumber.toUpperCase() : null, aadhaarNumber, passportNumber ? passportNumber.toUpperCase() : null,
+        workLocation, probationPeriodDays ? parseInt(probationPeriodDays, 10) : null, pfApplicable,
+        bankName, accountNumber, ifscCode ? ifscCode.toUpperCase() : null, uanNumber,
+        joiningDate, departmentId, designationId
+      ]
     );
     employeeId = empRes.insertId;
     steps[1].status = 'success';
@@ -223,7 +268,7 @@ async function executeOnboardWorkflow(organizationId, params, userContext) {
       await connection.query(
         `INSERT INTO employee_onboarding_tasks (
           organization_id, employee_onboarding_id, title, task_type, status, due_date
-        ) VALUES (?, ?, ?, ?, 'pending', DATE_ADD(CURRENT_DATE, INTERVAL 7 DAY))`,
+        ) VALUES (?, ?, ?, ?, 'pending', DATE_ADD(DATE(CONVERT_TZ(UTC_TIMESTAMP(), '+00:00', '+05:30')), INTERVAL 7 DAY))`,
         [organizationId, onboardingId, t.title, t.type]
       );
     }
@@ -240,20 +285,23 @@ async function executeOnboardWorkflow(organizationId, params, userContext) {
       );
     }
 
-    const rawToken = crypto.randomBytes(32).toString('hex');
-    const tokenHash = crypto.createHash('sha256').update(rawToken).digest('hex');
-    const expiresAt = new Date(Date.now() + 48 * 60 * 60 * 1000);
-
-    await connection.query(
-      'INSERT INTO account_activations (organization_id, user_id, employee_id, token_hash, expires_at) VALUES (?, ?, ?, ?, ?)',
-      [organizationId, userId, employeeId, tokenHash, expiresAt]
-    );
-
     await connection.commit();
+
+    // Same welcome email as HR's "Add employee": auto-generated password, then the employee must
+    // create their own at first sign-in. HR can see the password on the employee's profile.
+    let emailLine = '';
+    try {
+      const invite = await employeeService.resendInvitation(organizationId, employeeId);
+      emailLine = invite.email_status === 'SENT'
+        ? `\n\nLogin details were emailed to ${email}.`
+        : `\n\nThe welcome email could not be sent. Open the employee's profile to see the temporary password.`;
+    } catch (inviteErr) {
+      emailLine = `\n\nThe welcome email could not be sent (${inviteErr.message}). Use "Resend invite" on the employee's profile.`;
+    }
 
     const summaryText = steps.map(s => `✓ ${s.label}`).join('\n');
     const fullName = `${firstName} ${lastName}`.trim();
-    const message = `**${fullName}** has been onboarded successfully.\n\n${summaryText}`;
+    const message = `**${fullName}** has been onboarded successfully.\n\n${summaryText}${emailLine}`;
 
     return {
       success: true,
@@ -265,6 +313,10 @@ async function executeOnboardWorkflow(organizationId, params, userContext) {
         department: departmentName,
         designation: designationName,
         email: email,
+        phone: phone,
+        emergency_contact_name: emergencyContactName,
+        emergency_contact_phone: emergencyContactPhone,
+        uan_number: uanNumber,
         steps: steps
       }
     };
@@ -284,7 +336,7 @@ async function executeOnboardWorkflow(organizationId, params, userContext) {
 
     return {
       success: false,
-      message: `Onboarding was partially completed.\n\n${checklistText}`,
+      message: `Onboarding could not be completed, so nothing was saved. Fix the problem below and try again.\n\n${checklistText}`,
       error: error.message,
       data: { steps }
     };
@@ -293,7 +345,78 @@ async function executeOnboardWorkflow(organizationId, params, userContext) {
   }
 }
 
+/**
+ * Accepts array of {firstName, lastName, email, department, designation, joiningDate}
+ */
+async function executeBulkOnboardWorkflow(organizationId, employees, userContext) {
+  if (!Array.isArray(employees) || employees.length === 0) {
+    return { success: false, message: 'No employees provided for bulk onboarding.' };
+  }
+
+  const results = [];
+  const errors = [];
+
+  for (let i = 0; i < employees.length; i++) {
+    const emp = employees[i];
+    try {
+      const result = await executeOnboardWorkflow(organizationId, emp, userContext);
+      if (result.success) {
+        results.push({
+          index: i + 1,
+          name: result.data?.name || emp.name || `${emp.firstName || ''} ${emp.lastName || ''}`.trim(),
+          employee_code: result.data?.employee_code,
+          department: result.data?.department,
+          designation: result.data?.designation,
+          email: emp.email || result.data?.email
+        });
+      } else {
+        errors.push({
+          index: i + 1,
+          name: emp.name || `${emp.firstName || ''} ${emp.lastName || ''}`.trim() || `Employee ${i+1}`,
+          error: result.error || result.message || 'Unknown error'
+        });
+      }
+    } catch (err) {
+      errors.push({
+        index: i + 1,
+        name: emp.name || `${emp.firstName || ''} ${emp.lastName || ''}`.trim() || `Employee ${i+1}`,
+        error: err.message
+      });
+    }
+  }
+
+  const successCount = results.length;
+  const failCount = errors.length;
+
+  let message = `**Bulk Onboarding Complete: ${successCount}/${employees.length} employees onboarded successfully.**\n\n`;
+
+  if (results.length > 0) {
+    message += '✅ **Successfully Onboarded:**\n';
+    results.forEach(r => {
+      message += `${r.index}. ${r.name} (${r.employee_code}) — ${r.designation} @ ${r.department}\n`;
+    });
+  }
+
+  if (errors.length > 0) {
+    message += `\n❌ **Failed (${failCount}):**\n`;
+    errors.forEach(e => {
+      message += `${e.index}. ${e.name} — ${e.error}\n`;
+    });
+  }
+
+  return {
+    success: successCount > 0,
+    message,
+    data: {
+      created: results,
+      errors,
+      summary: { total: employees.length, success: successCount, failed: failCount }
+    }
+  };
+}
+
 module.exports = {
   getMyOnboardingStatus,
-  executeOnboardWorkflow
+  executeOnboardWorkflow,
+  executeBulkOnboardWorkflow
 };

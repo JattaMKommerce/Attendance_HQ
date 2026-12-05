@@ -57,6 +57,19 @@ class PayrollController {
           bank_verification_status = VALUES(bank_verification_status)
       `, [user_id, organizationId, ctc || 0, base_salary || 0, bank_name || '', account_no || '', ifsc_code || '', bank_verification_status || 'Pending']);
 
+      // Notify employee of compensation / bank verification update
+      try {
+        const notificationService = require('../services/notificationService');
+        await notificationService.notifyUser(user_id, {
+          title: 'Salary & Compensation Updated 💰',
+          message: `Your salary structure and bank verification status (${bank_verification_status || 'Updated'}) have been updated by Payroll Administration.`,
+          type: 'salary_update',
+          actionUrl: '/app/employee/payslips'
+        });
+      } catch (notifErr) {
+        console.warn('[PayrollController] Failed to notify user of salary update:', notifErr.message);
+      }
+
       res.status(200).json({
         success: true,
         message: 'Employee salary updated successfully'
@@ -97,10 +110,20 @@ class PayrollController {
         return res.status(400).json({ success: false, message: 'Month and Year are required' });
       }
 
+      // Check company-level PF setting
+      const [orgRows] = await db.query(
+        'SELECT is_pf_enabled FROM organizations WHERE id = ?',
+        [organizationId]
+      );
+      const isCompanyPfEnabled = orgRows.length > 0 && orgRows[0].is_pf_enabled !== null && orgRows[0].is_pf_enabled !== undefined
+        ? Boolean(orgRows[0].is_pf_enabled)
+        : true;
+
       // 1. Fetch all active employees, their salaries and monthly paid leave quota
       const query = `
         SELECT 
           u.id as user_id, u.first_name, u.last_name, e.id as employee_db_id, e.employee_code as employee_id, d.name as department, deg.name as designation,
+          e.uan_number, e.pf_percentage, e.esi_percentage, e.pf_applicable,
           COALESCE(NULLIF(e.gross_salary, 0), NULLIF(es.ctc / 12, 0), es.ctc, 0) as gross_salary,
           COALESCE(NULLIF(e.basic_salary, 0), es.base_salary, 0) as base_salary,
           COALESCE(e.deductions, 0) as other_deductions,
@@ -189,11 +212,28 @@ class PayrollController {
         // Loss of Pay (LOP) amount for unpaid days
         const lopAmount = Math.round(unpaidDays * perDayGross);
 
-        // Standard PF or statutory deductions (if applicable)
+        // Provident Fund (PF) calculation following EPFO / Indian compliance rules
+        // Base wage: basic salary (or 50% of monthly gross if not specified)
+        const basicWage = (parseFloat(emp.base_salary) > 0) ? parseFloat(emp.base_salary) : Math.round(monthlyGross * 0.50);
+        // Statutory wage ceiling for PF: ₹15,000 / month
+        const pfWageBase = Math.min(basicWage, 15000);
+        const pfRate = (parseFloat(emp.pf_percentage) > 0 ? parseFloat(emp.pf_percentage) : 12) / 100;
+
+        const isEmployeePfApplicable = emp.pf_applicable !== 0 && emp.pf_applicable !== false && emp.pf_applicable !== null;
+        const isPfActive = isCompanyPfEnabled && isEmployeePfApplicable;
+        
         let pfDeduction = 0;
-        if (monthlyGross > 0 && emp.base_salary > 0) {
-          const pfBasic = Math.min(parseFloat(emp.base_salary), 15000);
-          pfDeduction = Math.round(pfBasic * 0.12);
+        let employerPf = 0;
+        let eps = 0;
+        let epf = 0;
+
+        if (isPfActive && monthlyGross > 0) {
+          // Employee PF contribution (12% of pfWageBase or custom rate)
+          pfDeduction = Math.round(pfWageBase * pfRate);
+          // Employer PF contribution (12% total: 8.33% EPS capped at ₹1,250 + 3.67% EPF)
+          eps = Math.min(1250, Math.round(pfWageBase * 0.0833));
+          employerPf = Math.round(pfWageBase * 0.12);
+          epf = employerPf - eps;
         }
 
         const otherDeductions = parseFloat(emp.other_deductions) || 0;
@@ -216,10 +256,16 @@ class PayrollController {
           deductions: totalDeductions,
           netPay: netPay,
           breakdown: {
-            basic: emp.base_salary > 0 ? parseFloat(emp.base_salary) : Math.round(monthlyGross * 0.5),
-            hra: Math.round(monthlyGross * 0.2),
+            basic: basicWage,
+            hra: Math.round(monthlyGross * 0.4 > 0 ? monthlyGross * 0.4 : monthlyGross * 0.2),
             lop: lopAmount,
             pf: pfDeduction,
+            employer_pf: employerPf,
+            eps: eps,
+            epf: epf,
+            uan: isPfActive ? (emp.uan_number || null) : null,
+            pf_applicable: isPfActive,
+            is_pf_enabled: isPfActive,
             other: otherDeductions,
             paidLeaveCoveredDays: paidLeavesUsed,
             unpaidDeductedDays: unpaidDays,
@@ -235,6 +281,7 @@ class PayrollController {
           month,
           year,
           totalDaysInMonth,
+          is_pf_enabled: isCompanyPfEnabled,
           employees: previewData
         }
       });
@@ -302,6 +349,40 @@ class PayrollController {
         }
 
         await connection.commit();
+
+        // Notify each employee about their newly generated payslip
+        try {
+          const notificationService = require('../services/notificationService');
+          for (let emp of employees) {
+            if (emp.user_id) {
+              await notificationService.notifyUser(emp.user_id, {
+                title: `Payslip Generated (${month} ${year}) 📄`,
+                message: `Your payslip for ${month} ${year} with Net Pay ₹${Number(emp.netPay || 0).toLocaleString('en-IN')} is ready to view.`,
+                type: 'payslip_ready',
+                actionUrl: '/app/employee/payslips'
+              });
+            }
+          }
+        } catch (notifErr) {
+          console.warn('[PayrollController] Failed to send payslip notifications:', notifErr.message);
+        }
+
+        try {
+          const activityLogService = require('../services/activityLogService');
+          const actorName = `${req.user?.first_name || 'Admin'} ${req.user?.last_name || ''}`.trim();
+          await activityLogService.logActivity({
+            organizationId,
+            actorId: req.user?.id,
+            actorName,
+            action: 'PAYROLL_PROCESSED',
+            entityType: 'payroll_run',
+            entityId: runId,
+            details: { month, year, total_gross: totalGross, total_net: totalNet, employee_count: employees.length }
+          });
+        } catch (actErr) {
+          console.warn('[PayrollController] Failed to log activity:', actErr.message);
+        }
+
         res.status(200).json({
           success: true,
           message: 'Payroll processed successfully'

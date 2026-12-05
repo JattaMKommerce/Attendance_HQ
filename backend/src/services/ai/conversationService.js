@@ -334,7 +334,7 @@ async function getConversationDetails(conversationId, organizationId, userId, li
 
   // Restore server-authoritative confirmation state if pending confirmation exists
   if (workflowState && workflowState.confirmationId) {
-    const confRecord = confirmationService.getPendingConfirmation(workflowState.confirmationId);
+    const confRecord = await confirmationService.getPendingConfirmation(workflowState.confirmationId);
     if (
       confRecord &&
       confRecord.userId === userId &&

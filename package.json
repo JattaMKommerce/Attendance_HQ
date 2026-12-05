@@ -7,8 +7,8 @@
     "db:down": "docker compose down",
     "db:check": "node scripts/check-db.js",
     "start": "node backend/src/server.js",
-    "build": "npm run build:frontend",
-    "build:frontend": "cd frontend && npm run build",
+    "build": "npm run build:backend && npm run build:frontend",
+    "build:frontend": "npm --prefix frontend ci --include=dev && npm --prefix frontend run build",
     "package": "node scripts/package-production.js",
     "seed": "node scripts/seed-database.js",
     "test:ai": "cd backend && node tests/phase1-ai-test.js",
@@ -20,20 +20,26 @@
     "test:phase4a": "cd backend && node tests/phase4a-verification.js",
     "test:all": "npm run test:ai && npm run test:ai2 && npm run test:ai3a && npm run test:ai3b && npm run test:ai3c && npm run test:security && npm run test:phase4a",
     "dev:backend": "cd backend && npm run dev",
-    "dev:frontend": "cd frontend && npm run dev -- --open",
-    "dev": "(npm run db:up || echo 'Docker not available, assuming DB is already running natively') && npm run db:check && concurrently -k -p \"[{name}]\" -n \"backend,frontend\" -c \"cyan,magenta\" \"npm run dev:backend\" \"wait-on tcp:localhost:5001 -t 30000 && npm run dev:frontend\"",
+    "dev:frontend": "cd frontend && npm run dev",
+    "dev": "concurrently -k -p \"[{name}]\" -n \"backend,frontend\" -c \"cyan,magenta\" \"npm run dev:backend\" \"npm run dev:frontend\"",
     "mobile:sync": "cd frontend && npm run build && npx cap sync",
     "mobile:android": "cd frontend && npx cap open android",
-    "mobile:ios": "cd frontend && npx cap open ios"
+    "mobile:ios": "cd frontend && npx cap open ios",
+    "build:backend": "npm --prefix backend ci --omit=dev"
   },
   "keywords": [],
   "author": "",
   "license": "ISC",
-  "description": "",
+  "description": "JMK HRMS: backend API (Express) serving the React web app; Android app via Capacitor.",
   "devDependencies": {
+    "@playwright/test": "^1.65.1",
+    "@types/node": "^26.6.6",
     "concurrently": "^9.2.4",
     "mysql2": "^3.24.3",
     "playwright": "^1.57.0",
     "wait-on": "^9.1.0"
+  },
+  "engines": {
+    "node": ">=20"
   }
 }

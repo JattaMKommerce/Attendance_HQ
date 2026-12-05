@@ -4,7 +4,7 @@ const fs = require('fs');
 const { v4: uuidv4 } = require('uuid');
 
 // Ensure upload directories exist safely without blocking server boot
-const uploadBase = path.resolve(__dirname, '../../uploads');
+const { UPLOADS_DIR: uploadBase } = require('../config/paths');
 ['photos', 'documents', 'social'].forEach(subDir => {
   try {
     const dirPath = path.join(uploadBase, subDir);

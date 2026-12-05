@@ -24,19 +24,32 @@ export default function OfficialPayslipModal({ employee, onClose, onPrint }) {
   const department = employee.department || employee.department_name || 'Engineering';
   const type = employee.type || employee.employment_type || 'Full-Time';
   
-  const basicSalary = parseFloat(employee.salary || employee.basic_salary || employee.gross_salary || 0);
+  const basicSalary = parseFloat(employee.salary || employee.basic_salary || (employee.gross_salary ? employee.gross_salary * 0.5 : 0) || 0);
   const hra = basicSalary * 0.4;
   const specialAllowance = parseFloat(employee.bonus || employee.special_allowance || (basicSalary * 0.05) || 0);
   const incentives = parseFloat(employee.incentives || 0);
   const grossEarnings = basicSalary + hra + specialAllowance + incentives;
 
   const lop = parseFloat(employee.lop || 0);
-  const pf = basicSalary * 0.12;
+  // Check if PF is enabled at company level and applicable for this employee
+  const isPfApplicable = employee.is_pf_enabled !== false && 
+                         employee.is_pf_enabled !== 0 && 
+                         employee.pf_applicable !== false && 
+                         employee.pf_applicable !== 0 &&
+                         employee.breakdown?.pf_applicable !== false &&
+                         employee.breakdown?.is_pf_enabled !== false;
+
+  // EPFO compliance: 12% capped at ₹15,000 monthly statutory basic wage ceiling (or 0 if disabled)
+  const pf = isPfApplicable ? (Math.min(basicSalary, 15000) * 0.12) : 0;
   const profTax = 200;
   const tds = 0;
   const totalDeductions = lop + pf + profTax + tds;
 
   const netPay = grossEarnings - totalDeductions;
+
+  const bankName = employee.bank_name || '—';
+  const accountNo = employee.account_number ? `XXXX-XXXX-${String(employee.account_number).slice(-4)}` : '—';
+  const uanNo = isPfApplicable ? (employee.uan_number || 'Pending') : 'Not Applicable';
 
   const handlePrintWrapper = () => {
     if (onPrint) {
@@ -119,10 +132,10 @@ export default function OfficialPayslipModal({ employee, onClose, onPrint }) {
             </div>
             <div>
               <h4 style={{ margin: '0 0 8px 0', fontSize: '11px', textTransform: 'uppercase', letterSpacing: '1px', color: '#64748b', borderBottom: '1px solid #e2e8f0', paddingBottom: '4px' }}>Payment Details</h4>
-              <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '4px', fontSize: '12px' }}><strong style={{ color: '#334155' }}>Bank Name:</strong> <span>Chase Bank</span></div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '4px', fontSize: '12px' }}><strong style={{ color: '#334155' }}>Account No:</strong> <span>XXXX-XXXX-1234</span></div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '4px', fontSize: '12px' }}><strong style={{ color: '#334155' }}>PAN No:</strong> <span>ABCDE1234F</span></div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '4px', fontSize: '12px' }}><strong style={{ color: '#334155' }}>UAN No:</strong> <span>100XXXXX3456</span></div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '4px', fontSize: '12px' }}><strong style={{ color: '#334155' }}>Bank Name:</strong> <span>{bankName}</span></div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '4px', fontSize: '12px' }}><strong style={{ color: '#334155' }}>Account No:</strong> <span>{accountNo}</span></div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '4px', fontSize: '12px' }}><strong style={{ color: '#334155' }}>PAN No:</strong> <span>{employee.pan_number || 'ABCDE1234F'}</span></div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '4px', fontSize: '12px' }}><strong style={{ color: '#334155' }}>UAN No:</strong> <span>{uanNo}</span></div>
               <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px' }}><strong style={{ color: '#334155' }}>Working Days:</strong> <span>30</span></div>
             </div>
           </div>
@@ -147,7 +160,7 @@ export default function OfficialPayslipModal({ employee, onClose, onPrint }) {
             <div>
               <h4 style={{ margin: '0 0 8px 0', fontSize: '11px', textTransform: 'uppercase', letterSpacing: '1px', color: '#64748b', borderBottom: '1px solid #e2e8f0', paddingBottom: '4px' }}>Deductions</h4>
               <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '4px', fontSize: '12px' }}><strong style={{ color: '#334155' }}>Loss of Pay (LOP):</strong> <span>{formatINR(lop)}</span></div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '4px', fontSize: '12px' }}><strong style={{ color: '#64748b' }}>Provident Fund (PF):</strong> <span style={{ color: '#64748b' }}>{formatINR(pf)}</span></div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '4px', fontSize: '12px' }}><strong style={{ color: '#64748b' }}>Provident Fund (PF):</strong> <span style={{ color: '#64748b' }}>{isPfApplicable ? formatINR(pf) : 'Not Applicable (₹0)'}</span></div>
               <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '4px', fontSize: '12px' }}><strong style={{ color: '#64748b' }}>Professional Tax:</strong> <span style={{ color: '#64748b' }}>{formatINR(profTax)}</span></div>
               <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '4px', fontSize: '12px' }}><strong style={{ color: '#64748b' }}>Income Tax (TDS):</strong> <span style={{ color: '#64748b' }}>{formatINR(tds)}</span></div>
               

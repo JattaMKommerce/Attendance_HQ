@@ -40,6 +40,16 @@ export const getLookups = async () => {
   return response.data;
 };
 
+export const createDepartment = async (data) => {
+  const response = await api.post('/employees/departments', data);
+  return response.data;
+};
+
+export const createDesignation = async (data) => {
+  const response = await api.post('/employees/designations', data);
+  return response.data;
+};
+
 export const uploadPhoto = async (file) => {
   const formData = new FormData();
   formData.append('photo', file);
@@ -71,12 +81,12 @@ export const getEmployeeIdCardUrl = (id) => {
   return `${api.defaults.baseURL}/employees/${id}/id-card`;
 };
 
-export const deleteEmployee = async (id) => {
-  const response = await api.delete(`/employees/${id}`);
+export const getLoginPassword = async (id) => {
+  const response = await api.get(`/employees/${id}/login-password`);
   return response.data;
 };
 
-export const resetTestData = async () => {
-  const response = await api.post('/employees/admin-reset-test-data');
+export const deleteEmployee = async (id) => {
+  const response = await api.delete(`/employees/${id}`);
   return response.data;
 };

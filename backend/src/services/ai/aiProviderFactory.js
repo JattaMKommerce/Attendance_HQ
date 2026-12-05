@@ -10,6 +10,19 @@ const GeminiProvider = require('./providers/geminiProvider');
 const OpenAiProvider = require('./providers/openAiProvider');
 const GroqProvider = require('./providers/groqProvider');
 
+// Commands that change records and carry details (names, amounts, dates) are worth the LLM's better
+// extraction; everything else the local rules recognise is answered locally: instant, free, and it keeps
+// working when the LLM is rate limited (Groq's free tier allows only a few requests a minute).
+const LLM_PREFERRED_INTENTS = new Set([
+  'create_employee',
+  'update_employee',
+  'update_employee_salary',
+  'assign_employee_department',
+  'deactivate_employee',
+  'update_my_profile',
+  'apply_leave'
+]);
+
 class ResilientProviderWrapper {
   constructor(primaryProvider, fallbackProvider) {
     this.primaryProvider = primaryProvider;
@@ -17,6 +30,21 @@ class ResilientProviderWrapper {
   }
 
   async resolveIntent(text, context) {
+    // Productivity commands (briefing, bulk approvals, reminders, leads) have exact,
+    // well-known phrasings: resolve them locally first, which is instant, free and
+    // works even when the LLM provider is slow or down.
+    let local = null;
+    if (this.fallbackProvider) {
+      try {
+        local = await this.fallbackProvider.resolveIntent(text, context);
+        if (local && local.intent && local.intent !== 'unknown' && !LLM_PREFERRED_INTENTS.has(local.intent)) {
+          return local;
+        }
+      } catch {
+        local = null;
+      }
+    }
+
     if (this.primaryProvider) {
       try {
         const result = await this.primaryProvider.resolveIntent(text, context);
@@ -24,13 +52,10 @@ class ResilientProviderWrapper {
           return result;
         }
       } catch (err) {
-        console.warn('[AiProvider] Primary provider error, falling back:', err.message);
+        console.warn('[AiProvider] Primary provider unavailable, using local understanding:', String(err.message).slice(0, 160));
       }
     }
-    if (this.fallbackProvider) {
-      return this.fallbackProvider.resolveIntent(text, context);
-    }
-    return { intent: 'unknown', params: {}, confidence: 0 };
+    return local || { intent: 'unknown', params: {}, confidence: 0 };
   }
 
   async parseCommand(text, context) {

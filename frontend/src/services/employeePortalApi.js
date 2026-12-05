@@ -23,6 +23,7 @@ export const employeePortalApi = {
 
   // ─── ATTENDANCE ────────────────────────────────────────────────────────────
   getTodayAttendance: () => api.get('/employee/attendance/today'),
+  getPunchPolicy: () => api.get('/employee/attendance/punch-policy'),
   checkIn: (data = {}) => api.post('/employee/attendance/check-in', data),
   checkOut: (data = {}) => api.post('/employee/attendance/check-out', data),
   getMyAttendance: (params) => api.get('/employee/attendance', { params }),
@@ -61,6 +62,10 @@ export const employeePortalApi = {
 
   // ─── DIRECTORY ─────────────────────────────────────────────────────────────
   getDirectory: (params) => api.get('/employee/directory', { params }),
+
+  // ─── TEAM TEXT CHAT ────────────────────────────────────────────────────────
+  getChatMessages: (channel = 'general') => api.get('/employee/chat/messages', { params: { channel } }),
+  sendChatMessage: (message, channel = 'general') => api.post('/employee/chat/messages', { message, channel }),
 };
 
 export default employeePortalApi;

@@ -15,17 +15,20 @@ export default function AppDownload() {
   const [detectedOS, setDetectedOS] = useState('unknown');
 
   useEffect(() => {
-    // 1. Detect OS
+    // 1. Detect OS (query parameter takes precedence)
+    const params = new URLSearchParams(window.location.search);
+    const osParam = params.get('os')?.toLowerCase();
     const userAgent = navigator.userAgent || navigator.vendor || window.opera;
-    if (/iPad|iPhone|iPod/.test(userAgent) && !window.MSStream) {
+
+    if (osParam === 'ios' || (!osParam && /iPad|iPhone|iPod/.test(userAgent) && !window.MSStream)) {
       setDetectedOS('ios');
       setActiveTab('ios');
-    } else if (/android/i.test(userAgent)) {
+    } else if (osParam === 'android' || (!osParam && /android/i.test(userAgent))) {
       setDetectedOS('android');
       setActiveTab('android');
     } else {
       setDetectedOS('desktop');
-      setActiveTab('desktop');
+      setActiveTab(osParam === 'desktop' ? 'desktop' : 'android');
     }
 
     // 2. Check if already installed
@@ -119,37 +122,84 @@ export default function AppDownload() {
             Install our lightweight, mobile-first employee portal on your smartphone for 1-tap daily attendance, leaves, payslips, and self-service.
           </p>
 
-          {/* Green Highlighted Direct Mobile App APK Download Button (Top Primary) */}
-          <div style={{ marginBottom: '22px' }}>
-            <a
-              href="/jmk-hrms.apk"
-              download="jmk-hrms.apk"
-              style={{
-                width: '100%',
-                boxSizing: 'border-box',
-                padding: '16px 24px',
-                backgroundColor: '#059669',
-                color: '#ffffff',
-                border: 'none',
-                borderRadius: '14px',
-                fontSize: '16px',
-                fontWeight: 700,
-                display: 'inline-flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                gap: '10px',
-                textDecoration: 'none',
-                boxShadow: '0 6px 20px rgba(5, 150, 105, 0.35)',
-                cursor: 'pointer'
-              }}
-            >
-              <Download size={22} />
-              Download New Mobile App (APK v1.0)
-            </a>
-            <div style={{ fontSize: '12px', color: '#059669', fontWeight: 600, marginTop: '8px' }}>
-              ✓ Newest Production APK File • Instant 1-Tap Direct Download
+          {/* Dynamic Platform Primary Action */}
+          {activeTab === 'ios' ? (
+            <div style={{
+              marginBottom: '22px',
+              backgroundColor: '#0f172a',
+              color: '#ffffff',
+              borderRadius: '16px',
+              padding: '22px 20px',
+              textAlign: 'left',
+              boxShadow: '0 6px 20px rgba(15, 23, 42, 0.25)'
+            }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '10px' }}>
+                <Apple size={22} color="#ffffff" />
+                <span style={{ fontWeight: 800, fontSize: '16px' }}>iPhone / iPad Installation:</span>
+              </div>
+              <p style={{ fontSize: '13px', color: '#cbd5e1', margin: '0 0 14px', lineHeight: 1.5 }}>
+                Apple iOS supports direct home-screen installation without downloading raw files:
+              </p>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', fontSize: '13px', color: '#f1f5f9', marginBottom: '16px' }}>
+                <div>1️⃣ Open this link or the login portal in <strong>Safari</strong>.</div>
+                <div>2️⃣ Tap the <strong>Share button [↑]</strong> in the bottom toolbar.</div>
+                <div>3️⃣ Tap <strong>"Add to Home Screen"</strong> and then <strong>Add</strong>.</div>
+              </div>
+              <button
+                type="button"
+                onClick={() => navigate('/login')}
+                style={{
+                  width: '100%',
+                  padding: '13px',
+                  backgroundColor: '#2563eb',
+                  color: '#ffffff',
+                  border: 'none',
+                  borderRadius: '10px',
+                  fontSize: '14px',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: '8px',
+                  boxShadow: '0 4px 12px rgba(37, 99, 235, 0.35)'
+                }}
+              >
+                Open Safari Web App / Login Portal <ArrowRight size={16} />
+              </button>
             </div>
-          </div>
+          ) : (
+            <div style={{ marginBottom: '22px' }}>
+              <a
+                href="/jmk-hrms.apk"
+                download="jmk-hrms.apk"
+                style={{
+                  width: '100%',
+                  boxSizing: 'border-box',
+                  padding: '16px 24px',
+                  backgroundColor: '#059669',
+                  color: '#ffffff',
+                  border: 'none',
+                  borderRadius: '14px',
+                  fontSize: '16px',
+                  fontWeight: 700,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: '10px',
+                  textDecoration: 'none',
+                  boxShadow: '0 6px 20px rgba(5, 150, 105, 0.35)',
+                  cursor: 'pointer'
+                }}
+              >
+                <Download size={22} />
+                Download Android App (APK v1.0)
+              </a>
+              <div style={{ fontSize: '12px', color: '#059669', fontWeight: 600, marginTop: '8px' }}>
+                ✓ Production Android APK File • Instant 1-Tap Direct Download
+              </div>
+            </div>
+          )}
 
           {isInstalled && (
             <div style={{

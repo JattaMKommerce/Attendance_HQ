@@ -1,12 +1,15 @@
 const jwt = require('jsonwebtoken');
 const crypto = require('crypto');
 
+if (process.env.NODE_ENV === 'production' && (!process.env.JWT_SECRET || !process.env.JWT_REFRESH_SECRET)) {
+  throw new Error('JWT_SECRET and JWT_REFRESH_SECRET must be set in production');
+}
 const JWT_SECRET = process.env.JWT_SECRET || 'jmk_hrms_production_access_jwt_secret_key_2026';
 const JWT_REFRESH_SECRET = process.env.JWT_REFRESH_SECRET || 'jmk_hrms_production_refresh_jwt_secret_key_2026';
 
-// Persistent session tokens - valid for 365 days so users never get logged out automatically
-const ACCESS_TOKEN_EXPIRY = process.env.JWT_ACCESS_EXPIRES_IN || '365d';
-const REFRESH_TOKEN_EXPIRY = process.env.JWT_REFRESH_EXPIRES_IN || '365d';
+// Session tokens - 24 hours active session timeout with 30 days refresh cycle
+const ACCESS_TOKEN_EXPIRY = process.env.JWT_ACCESS_EXPIRES_IN || '24h';
+const REFRESH_TOKEN_EXPIRY = process.env.JWT_REFRESH_EXPIRES_IN || '30d';
 
 const generateAccessToken = (user) => {
   return jwt.sign(

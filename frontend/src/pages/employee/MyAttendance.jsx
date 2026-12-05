@@ -3,20 +3,20 @@ import {
   Calendar, 
   Clock, 
   CheckCircle, 
-  XCircle,
   LogIn,
   LogOut,
   AlertCircle,
   TrendingUp,
-  Download,
   Filter,
   RefreshCw,
   QrCode
 } from 'lucide-react';
 import { employeePortalApi } from '../../services/employeePortalApi';
 import QrAttendanceScannerModal from '../../components/attendance/QrAttendanceScannerModal';
+import { usePunchProof } from '../../components/attendance/PunchProof';
 
 const MyAttendance = () => {
+  const { capturePunchProof, punchProofModal } = usePunchProof();
   const [activeTab, setActiveTab] = useState('today');
   const [loading, setLoading] = useState(true);
   const [actionLoading, setActionLoading] = useState(false);
@@ -93,10 +93,12 @@ const MyAttendance = () => {
     try {
       setActionLoading(true);
       setErrorMsg(null);
-      await employeePortalApi.checkIn({ source: 'portal' });
-      setSuccessMsg('Successfully clocked in!');
+      const proof = await capturePunchProof('in');
+      const res = await employeePortalApi.checkIn({ source: 'web', ...proof });
+      setSuccessMsg(res.data?.message || 'Successfully clocked in!');
       await fetchAttendanceData();
     } catch (error) {
+      if (error.cancelled) return;
       console.error('Check-in failed:', error);
       setErrorMsg(error.response?.data?.message || 'Check-in failed');
     } finally {
@@ -109,10 +111,12 @@ const MyAttendance = () => {
     try {
       setActionLoading(true);
       setErrorMsg(null);
-      await employeePortalApi.checkOut({ source: 'portal' });
-      setSuccessMsg('Successfully clocked out!');
+      const proof = await capturePunchProof('out');
+      const res = await employeePortalApi.checkOut({ source: 'web', ...proof });
+      setSuccessMsg(res.data?.message || 'Successfully clocked out!');
       await fetchAttendanceData();
     } catch (error) {
+      if (error.cancelled) return;
       console.error('Check-out failed:', error);
       setErrorMsg(error.response?.data?.message || 'Check-out failed');
     } finally {
@@ -137,6 +141,7 @@ const MyAttendance = () => {
 
   return (
     <div className="page-container" style={{ maxWidth: '1000px', margin: '0 auto', padding: '16px' }}>
+      {punchProofModal}
       {/* Header */}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px', flexWrap: 'wrap', gap: '12px' }}>
         <div className="desktop-only">
@@ -250,7 +255,6 @@ const MyAttendance = () => {
         isOpen={showQrScanner}
         onClose={() => setShowQrScanner(false)}
         isCheckedIn={(todayData?.status === 'checked_in' || todayData?.status === 'present') && !todayData?.check_out_time}
-        isCheckedOut={Boolean(todayData?.check_out_time)}
         onSuccess={async () => {
           await fetchAttendanceData();
           setSuccessMsg('Attendance successfully recorded via Office QR!');
@@ -262,8 +266,17 @@ const MyAttendance = () => {
 
 // Tab 1: Today
 const TodayTab = ({ data, actionLoading, onCheckIn, onCheckOut, onOpenQrScanner, calculateWorkingHours, formatShortTime }) => {
-  const isCheckedIn = (data?.status === 'checked_in' || data?.status === 'present') && !data?.check_out_time;
-  const isCheckedOut = Boolean(data?.check_out_time);
+  let sessions = [];
+  if (data?.sessions) {
+    try {
+      sessions = typeof data.sessions === 'string' ? JSON.parse(data.sessions) : data.sessions;
+    } catch (e) {}
+  }
+  const lastSession = sessions.length > 0 ? sessions[sessions.length - 1] : null;
+  const isActivelyClockedIn = lastSession 
+    ? (!lastSession.out) 
+    : ((data?.status === 'checked_in' || data?.status === 'present') && !data?.check_out_time);
+  const hasCheckedOutAtLeastOnce = Boolean(data?.check_out_time || (lastSession && lastSession.out));
 
   return (
     <div>
@@ -286,37 +299,39 @@ const TodayTab = ({ data, actionLoading, onCheckIn, onCheckOut, onOpenQrScanner,
               })}
             </h3>
             <p style={{ margin: 0, fontSize: '13px', color: '#64748b' }}>
-              {isCheckedIn ? 'You are actively clocked in' : isCheckedOut ? 'Shift completed for today' : 'You have not checked in yet today'}
+              {isActivelyClockedIn 
+                ? `You are actively clocked in (Session #${sessions.length || 1})` 
+                : hasCheckedOutAtLeastOnce 
+                  ? `Completed ${sessions.length || 1} punch session(s) today — you can clock in again anytime.` 
+                  : 'You have not checked in yet today'}
             </p>
           </div>
           
           <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
-            {!isCheckedOut && (
-              <button 
-                type="button"
-                onClick={onOpenQrScanner}
-                disabled={actionLoading}
-                style={{
-                  padding: '11px 18px',
-                  backgroundColor: '#eff6ff',
-                  color: '#2563eb',
-                  border: '1px solid #93c5fd',
-                  borderRadius: '8px',
-                  fontWeight: 600,
-                  fontSize: '14px',
-                  cursor: 'pointer',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '8px',
-                  boxShadow: '0 1px 3px rgba(37,99,235,0.1)'
-                }}
-              >
-                <QrCode size={18} />
-                <span>Scan Office QR</span>
-              </button>
-            )}
+            <button 
+              type="button"
+              onClick={onOpenQrScanner}
+              disabled={actionLoading}
+              style={{
+                padding: '11px 18px',
+                backgroundColor: '#eff6ff',
+                color: '#2563eb',
+                border: '1px solid #93c5fd',
+                borderRadius: '8px',
+                fontWeight: 600,
+                fontSize: '14px',
+                cursor: 'pointer',
+                display: 'flex',
+                alignItems: 'center',
+                gap: '8px',
+                boxShadow: '0 1px 3px rgba(37,99,235,0.1)'
+              }}
+            >
+              <QrCode size={18} />
+              <span>Scan Office QR</span>
+            </button>
 
-            {!isCheckedIn && !isCheckedOut && (
+            {!isActivelyClockedIn && (
               <button 
                 onClick={onCheckIn}
                 disabled={actionLoading}
@@ -336,11 +351,13 @@ const TodayTab = ({ data, actionLoading, onCheckIn, onCheckOut, onOpenQrScanner,
                 }}
               >
                 <LogIn size={18} />
-                {actionLoading ? 'Recording...' : 'Clock In Now'}
+                {actionLoading 
+                  ? 'Recording...' 
+                  : (hasCheckedOutAtLeastOnce ? `Clock In Again (Session #${sessions.length + 1})` : 'Clock In Now')}
               </button>
             )}
             
-            {isCheckedIn && (
+            {isActivelyClockedIn && (
               <button 
                 onClick={onCheckOut}
                 disabled={actionLoading}
@@ -360,24 +377,8 @@ const TodayTab = ({ data, actionLoading, onCheckIn, onCheckOut, onOpenQrScanner,
                 }}
               >
                 <LogOut size={18} />
-                {actionLoading ? 'Recording...' : 'Clock Out Now'}
+                {actionLoading ? 'Recording...' : `Clock Out (Session #${sessions.length || 1})`}
               </button>
-            )}
-
-            {isCheckedOut && (
-              <span style={{
-                padding: '8px 14px',
-                backgroundColor: '#f0fdf4',
-                color: '#16a34a',
-                borderRadius: '8px',
-                fontWeight: 600,
-                fontSize: '13px',
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '6px'
-              }}>
-                <CheckCircle size={16} /> Completed Today
-              </span>
             )}
           </div>
         </div>
@@ -386,27 +387,92 @@ const TodayTab = ({ data, actionLoading, onCheckIn, onCheckOut, onOpenQrScanner,
         <div style={{
           display: 'grid',
           gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
-          gap: '14px'
+          gap: '14px',
+          marginBottom: sessions.length > 0 ? '20px' : '0'
         }}>
           <TimeCard 
             icon={LogIn}
-            label="Check In Time"
+            label="First Check In"
             time={formatShortTime(data?.check_in_time)}
             color="#2563eb"
           />
           <TimeCard 
             icon={LogOut}
-            label="Check Out Time"
+            label="Latest Check Out"
             time={formatShortTime(data?.check_out_time)}
             color="#0891b2"
           />
           <TimeCard 
             icon={Clock}
-            label="Recorded Duration"
+            label="Cumulative Duration"
             time={data?.work_duration_minutes ? `${Math.floor(data.work_duration_minutes / 60)}h ${data.work_duration_minutes % 60}m` : calculateWorkingHours(data?.check_in_time, data?.check_out_time)}
             color="#7c3aed"
           />
         </div>
+
+        {/* Multiple Punch Sessions Table / Log */}
+        {sessions.length > 0 && (
+          <div style={{
+            marginTop: '16px',
+            padding: '16px',
+            backgroundColor: '#f8fafc',
+            borderRadius: '12px',
+            border: '1px solid #e2e8f0'
+          }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
+              <div style={{ fontSize: '13px', fontWeight: 700, color: '#334155', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                <Clock size={15} color="#2563eb" />
+                Today's Punch Sessions ({sessions.length})
+              </div>
+              <span style={{ fontSize: '11px', color: '#64748b' }}>
+                Total Worked: <strong style={{ color: '#16a34a' }}>{data?.work_duration_minutes ? `${Math.floor(data.work_duration_minutes / 60)}h ${data.work_duration_minutes % 60}m` : '--'}</strong>
+              </span>
+            </div>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+              {sessions.map((sess, idx) => (
+                <div 
+                  key={idx} 
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    backgroundColor: '#ffffff',
+                    padding: '8px 12px',
+                    borderRadius: '8px',
+                    border: '1px solid #e2e8f0',
+                    fontSize: '12.5px'
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                    <span style={{ fontWeight: 700, color: '#2563eb', background: '#eff6ff', padding: '2px 8px', borderRadius: '4px', fontSize: '11px' }}>
+                      Session #{idx + 1}
+                    </span>
+                    <span style={{ color: '#334155' }}>
+                      In: <strong>{sess.in ? new Date(sess.in).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '--:--'}</strong>
+                    </span>
+                    <span style={{ color: '#94a3b8' }}>•</span>
+                    <span style={{ color: '#334155' }}>
+                      Out: <strong>{sess.out ? new Date(sess.out).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : 'Actively Running'}</strong>
+                    </span>
+                  </div>
+                  <div>
+                    <span style={{ 
+                      fontWeight: 600, 
+                      color: sess.out ? '#15803d' : '#2563eb',
+                      background: sess.out ? '#f0fdf4' : '#eff6ff',
+                      padding: '2px 8px',
+                      borderRadius: '4px',
+                      fontSize: '11.5px'
+                    }}>
+                      {sess.duration_minutes ? `${Math.floor(sess.duration_minutes / 60)}h ${sess.duration_minutes % 60}m` : 'Active'}
+                    </span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );
@@ -559,6 +625,11 @@ const HistoryTab = ({ records, filters, setFilters, loading, formatShortTime }) 
                     </td>
                     <td style={{ padding: '12px 16px', fontWeight: 600, color: '#2563eb' }}>
                       {r.work_duration_minutes ? `${(r.work_duration_minutes / 60).toFixed(1)} hrs` : '-'}
+                      {(r.total_punches > 1 || (r.sessions && (typeof r.sessions === 'string' ? r.sessions.includes('},{') : r.sessions.length > 1))) && (
+                        <div style={{ fontSize: '11px', color: '#16a34a', fontWeight: 500 }}>
+                          Multi-session ({r.total_punches || 2})
+                        </div>
+                      )}
                     </td>
                     <td style={{ padding: '12px 16px', color: '#94a3b8' }}>
                       {r.late_minutes > 0 ? `Late by ${r.late_minutes}m` : (r.notes || '-')}

@@ -1,15 +1,14 @@
 import React, { useState, useEffect } from 'react';
-import { useLocation } from 'react-router-dom';
 import { Smartphone, Download, Sparkles, X, ArrowRight } from 'lucide-react';
 import api from '../../services/api';
 
 // Current local container build code embedded in this web release
-const CURRENT_APP_BUILD_CODE = 2;
+// Keep equal to versionCode in android/app/build.gradle.
+const CURRENT_APP_BUILD_CODE = 4;
 
 export default function UpdatePromptModal() {
   const [updateInfo, setUpdateInfo] = useState(null);
   const [dismissed, setDismissed] = useState(false);
-  const location = useLocation();
 
   useEffect(() => {
     // Check session storage so user isn't spammed after dismissing once in current session
@@ -47,10 +46,8 @@ export default function UpdatePromptModal() {
     Boolean(window.Capacitor?.isNativePlatform?.()) || 
     (window.location.hostname === 'localhost' && !window.location.port)
   );
-  const isAppRoute = location.pathname.startsWith('/app') || location.pathname.startsWith('/platform');
-
-  // Do not pop up on public landing page or public website when viewing in a browser
-  if (!isNative && !isAppRoute) {
+  // Only the installed Android/iOS app can be updated with an APK; browsers always run the latest version.
+  if (!isNative) {
     return null;
   }
 

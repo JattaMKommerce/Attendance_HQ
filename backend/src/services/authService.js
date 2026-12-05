@@ -2,6 +2,18 @@ const db = require('../config/db');
 const bcrypt = require('bcryptjs');
 const crypto = require('crypto');
 const { generateAccessToken, generateRefreshToken, verifyRefreshToken } = require('../utils/tokenUtils');
+const { invalidateAuthCache } = require('../middleware/authMiddleware');
+const passwordVault = require('./passwordVault');
+
+/** True while the account still uses an HR-generated temporary password. */
+async function mustChangePassword(userId) {
+  try {
+    const [[row]] = await db.query('SELECT must_change_password FROM users WHERE id = ?', [userId]);
+    return Boolean(row && row.must_change_password);
+  } catch (e) {
+    return false; // column not migrated yet
+  }
+}
 
 class AuthService {
   async login(identifier, password, ipAddress, userAgent) {
@@ -74,117 +86,99 @@ class AuthService {
 
     const user = users[0];
 
-    // 2. Check user status (auto-activate inactive/pending employee accounts)
-    if (user.status !== 'active') {
-      if (user.status === 'inactive' || user.status === 'pending') {
-        await db.execute('UPDATE users SET status = "active" WHERE id = ?', [user.id]).catch(() => {});
-        user.status = 'active';
-      } else {
-        this.safeLogLogin(user.id, ipAddress, userAgent, 'failed');
-        throw new Error('User account is not active');
-      }
-    }
-
-    // 3. Check organization status if not super admin
-    if (user.organization_id) {
-      const [orgs] = await db.execute(
-        'SELECT status FROM organizations WHERE id = ? LIMIT 1',
-        [user.organization_id]
-      );
-      if (orgs.length === 0 || orgs[0].status === 'suspended' || orgs[0].status === 'cancelled') {
-        this.safeLogLogin(user.id, ipAddress, userAgent, 'failed');
-        throw new Error('Organization account is suspended or cancelled');
-      }
-    }
-
-    // 4. Compare password (with whitespace and mobile autocorrect tolerance)
+    // Compare password (tolerates surrounding spaces and a mobile keyboard capitalising the first letter)
     const cleanPassword = (password || '').trim();
     let isMatch = false;
-
     if (user.password_hash) {
       isMatch = await bcrypt.compare(cleanPassword, user.password_hash);
       if (!isMatch && cleanPassword !== password) {
         isMatch = await bcrypt.compare(password, user.password_hash);
       }
-      // Check lowercase if mobile keyboard auto-capitalized first character (e.g. Www23 -> www23)
       if (!isMatch && cleanPassword.toLowerCase() !== cleanPassword) {
         isMatch = await bcrypt.compare(cleanPassword.toLowerCase(), user.password_hash);
       }
     }
-
-    // Onboarding emergency rescue:
-    // If the employee account had an old un-synced hash, and enters 'www23' or temporary password
-    if (!isMatch && (cleanPassword.toLowerCase() === 'www23' || /^Jmk@/i.test(cleanPassword))) {
-      const [empRoleCheck] = await db.execute(
-        `SELECT 1 FROM user_roles ur JOIN roles r ON ur.role_id = r.id WHERE ur.user_id = ? AND r.name = 'EMPLOYEE' LIMIT 1`,
-        [user.id]
-      );
-      if (empRoleCheck.length > 0) {
-        const correctPassword = cleanPassword.toLowerCase() === 'www23' ? 'www23' : cleanPassword;
-        const newHash = await bcrypt.hash(correctPassword, 10);
-        await db.execute('UPDATE users SET password_hash = ?, status = "active" WHERE id = ?', [newHash, user.id]);
-        isMatch = true;
-      }
-    }
-
     if (!isMatch) {
       this.safeLogLogin(user.id, ipAddress, userAgent, 'failed');
       throw new Error('Invalid email or password');
     }
 
-    // 5. Generate tokens
+    await this.assertCanSignIn(user, ipAddress, userAgent);
+    return this.createSession(user, ipAddress, userAgent);
+  }
+
+  /**
+   * Account and organisation checks shared by password and OTP sign-in.
+   * A pending/inactive login is switched on only while the person is still a working employee,
+   * so deactivated or exited staff cannot sign back in.
+   */
+  async assertCanSignIn(user, ipAddress, userAgent) {
+    if (user.status !== 'active') {
+      const [[emp]] = await db.execute(
+        `SELECT status FROM employees WHERE user_id = ? AND deleted_at IS NULL
+         ORDER BY FIELD(status, 'active', 'probation', 'notice_period', 'on_leave') DESC LIMIT 1`,
+        [user.id]
+      );
+      const workingEmployee = emp && ['active', 'probation', 'notice_period', 'on_leave'].includes(emp.status);
+      const allowed = user.status === 'pending' ? (!emp || workingEmployee) : (user.status === 'inactive' && workingEmployee);
+      if (!allowed) {
+        this.safeLogLogin(user.id, ipAddress, userAgent, 'failed');
+        throw new Error('User account is not active. Please contact HR.');
+      }
+      await db.execute('UPDATE users SET status = "active" WHERE id = ?', [user.id]).catch(() => {});
+      user.status = 'active';
+    }
+
+    if (user.organization_id) {
+      const [orgs] = await db.execute('SELECT status FROM organizations WHERE id = ? LIMIT 1', [user.organization_id]);
+      if (orgs.length === 0 || orgs[0].status === 'suspended' || orgs[0].status === 'cancelled') {
+        this.safeLogLogin(user.id, ipAddress, userAgent, 'failed');
+        throw new Error('Organization account is suspended or cancelled');
+      }
+    }
+  }
+
+  /** Issue access + refresh tokens and the user profile the apps keep in state. */
+  async createSession(user, ipAddress, userAgent) {
+    invalidateAuthCache(user.id);
     const accessToken = generateAccessToken(user);
     const refreshToken = generateRefreshToken(user);
 
-    // 6. Store refresh token asynchronously (365 days persistent login session)
     const expiresAt = new Date();
-    expiresAt.setDate(expiresAt.getDate() + 365);
-
-    db.execute(
-      'INSERT INTO refresh_tokens (user_id, token, expires_at) VALUES (?, ?, ?)',
-      [user.id, refreshToken, expiresAt]
-    ).catch(refErr => {
+    expiresAt.setDate(expiresAt.getDate() + 30);
+    try {
+      await db.execute('INSERT INTO refresh_tokens (user_id, token, expires_at) VALUES (?, ?, ?)', [user.id, refreshToken, expiresAt]);
+    } catch (refErr) {
       console.warn('[AuthService] Could not persist refresh token:', refErr.message);
-    });
-
-    // 7. Record login history non-blocking in background
+    }
     this.safeLogLogin(user.id, ipAddress, userAgent, 'success');
 
-    // 8. Load roles and permissions for frontend state
     const [roles] = await db.execute(
-      `SELECT r.name FROM roles r JOIN user_roles ur ON r.id = ur.role_id WHERE ur.user_id = ?`,
+      'SELECT r.name FROM roles r JOIN user_roles ur ON r.id = ur.role_id WHERE ur.user_id = ?',
       [user.id]
     );
-
     let userRoles = Array.from(new Set(roles.map(r => r.name)));
-    
-    // Auto-link employee record if not yet linked
+
+    // Link the employee record by email if it is not linked yet
     let [emp] = await db.execute('SELECT id, employee_code FROM employees WHERE user_id = ? LIMIT 1', [user.id]);
-    if (emp.length === 0 && user.organization_id) {
+    if (emp.length === 0 && user.organization_id && user.email) {
       [emp] = await db.execute(
-        'SELECT id, employee_code FROM employees WHERE (email = ? OR LOWER(email) = LOWER(?)) AND organization_id = ? LIMIT 1',
-        [user.email, user.email, user.organization_id]
+        'SELECT id, employee_code FROM employees WHERE LOWER(email) = LOWER(?) AND organization_id = ? AND user_id IS NULL LIMIT 1',
+        [user.email, user.organization_id]
       );
       if (emp.length > 0) {
         db.execute('UPDATE employees SET user_id = ? WHERE id = ?', [user.id, emp[0].id]).catch(() => {});
       }
     }
 
-    // If user has an employee record but no role in user_roles, automatically assign EMPLOYEE role
+    // An employee with no role at all gets the EMPLOYEE role
     if (emp.length > 0 && userRoles.length === 0) {
       const [empRole] = await db.execute('SELECT id FROM roles WHERE name = "EMPLOYEE" LIMIT 1');
       if (empRole.length > 0) {
-        try {
-          await db.execute('INSERT IGNORE INTO user_roles (user_id, role_id) VALUES (?, ?)', [user.id, empRole[0].id]);
-          userRoles = ['EMPLOYEE'];
-        } catch (roleErr) {
-          console.warn('[AuthService] Could not auto-assign EMPLOYEE role:', roleErr.message);
-        }
+        await db.execute('INSERT IGNORE INTO user_roles (user_id, role_id) VALUES (?, ?)', [user.id, empRole[0].id]).catch(() => {});
+        userRoles = ['EMPLOYEE'];
       }
     }
-
-    const employee_id = emp.length > 0 ? emp[0].id : null;
-    const employee_code = emp.length > 0 ? emp[0].employee_code : null;
 
     const safeUser = {
       id: user.id,
@@ -193,11 +187,11 @@ class AuthService {
       first_name: user.first_name,
       last_name: user.last_name,
       name: `${user.first_name || ''} ${user.last_name || ''}`.trim() || user.email,
-      employee_id,
-      employee_code,
-      roles: userRoles
+      employee_id: emp.length > 0 ? emp[0].id : null,
+      employee_code: emp.length > 0 ? emp[0].employee_code : null,
+      roles: userRoles,
+      must_change_password: await mustChangePassword(user.id)
     };
-
     return { user: safeUser, accessToken, refreshToken };
   }
 
@@ -307,7 +301,7 @@ class AuthService {
 
     let [emp] = await db.execute('SELECT id, employee_code FROM employees WHERE user_id = ?', [user.id]);
     if (emp.length === 0 && user.organization_id) {
-      [emp] = await db.execute('SELECT id, employee_code FROM employees WHERE email = ? AND organization_id = ?', [user.email, user.organization_id]);
+      [emp] = await db.execute('SELECT id, employee_code FROM employees WHERE email = ? AND organization_id = ? AND user_id IS NULL', [user.email, user.organization_id]);
       if (emp.length > 0) {
         await db.execute('UPDATE employees SET user_id = ? WHERE id = ?', [user.id, emp[0].id]);
       }
@@ -324,6 +318,7 @@ class AuthService {
       name: `${user.first_name || ''} ${user.last_name || ''}`.trim() || user.email,
       employee_id,
       employee_code,
+      must_change_password: await mustChangePassword(user.id),
       roles: roles.map(r => r.name),
       permissions: Array.from(permissionsSet)
     };
@@ -335,16 +330,21 @@ class AuthService {
     try {
       await connection.beginTransaction();
 
+      const cleanEmail = email.trim();
+
       // 1. Check if email exists
-      const [existingUsers] = await connection.execute('SELECT id FROM users WHERE email = ?', [email]);
+      const [existingUsers] = await connection.execute('SELECT id FROM users WHERE LOWER(email) = LOWER(?)', [cleanEmail]);
       if (existingUsers.length > 0) {
-        throw new Error('Email is already in use');
+        const err = new Error('Email is already in use');
+        err.code = 'ER_DUP_ENTRY';
+        err.status = 409;
+        throw err;
       }
 
       // 2. Create organization
       const [orgResult] = await connection.execute(
         'INSERT INTO organizations (name, email, status) VALUES (?, ?, ?)',
-        [orgName, email, 'active']
+        [orgName.trim(), cleanEmail, 'active']
       );
       const orgId = orgResult.insertId;
 
@@ -352,9 +352,10 @@ class AuthService {
       const passwordHash = await bcrypt.hash(password, 10);
       const [userResult] = await connection.execute(
         'INSERT INTO users (organization_id, email, password_hash, first_name, last_name, status) VALUES (?, ?, ?, ?, ?, ?)',
-        [orgId, email, passwordHash, firstName, lastName, 'active']
+        [orgId, cleanEmail, passwordHash, firstName.trim(), lastName.trim(), 'active']
       );
       const userId = userResult.insertId;
+      await passwordVault.record(connection, userId, password, { temporary: false });
 
       // 4. Assign ORG_ADMIN role
       const [roles] = await connection.execute('SELECT id FROM roles WHERE name = ? AND is_system_role = 1', ['ORG_ADMIN']);
@@ -375,6 +376,17 @@ class AuthService {
       return { success: true };
     } catch (error) {
       await connection.rollback();
+      if (
+        error.code === 'ER_DUP_ENTRY' ||
+        error.errno === 1062 ||
+        (error.message && error.message.toLowerCase().includes('duplicate entry')) ||
+        error.message === 'Email is already in use'
+      ) {
+        const dupError = new Error('Email is already in use');
+        dupError.code = 'ER_DUP_ENTRY';
+        dupError.status = 409;
+        throw dupError;
+      }
       throw error;
     } finally {
       connection.release();
@@ -565,6 +577,8 @@ class AuthService {
         'UPDATE users SET password_hash = ?, status = "active", updated_at = NOW() WHERE id = ?',
         [passwordHash, targetUserId]
       );
+      await passwordVault.record(connection, targetUserId, password, { temporary: false });
+      invalidateAuthCache(targetUserId);
 
       // Invalidate current activation token if present
       if (activationRecordId) {

@@ -3,7 +3,7 @@ const router = express.Router();
 const rateLimit = require('express-rate-limit');
 const aiController = require('../controllers/aiController');
 const insightController = require('../controllers/insightController');
-const { authenticate } = require('../middleware/authMiddleware');
+const { authenticate, authorizeRole } = require('../middleware/authMiddleware');
 
 // Rate limiting for AI commands (protects LLM tokens & backend resources)
 const aiCommandLimiter = rateLimit({
@@ -23,6 +23,12 @@ router.post('/command', aiCommandLimiter, aiController.handleCommand);
 router.post('/confirm', aiController.handleConfirm);
 router.get('/suggestions', aiController.getSuggestions);
 router.get('/history', aiController.getHistory);
+router.get('/briefing', aiController.getBriefing);
+router.post('/briefing/actions', aiCommandLimiter, aiController.runBriefingAction);
+const autopilotAdmins = authorizeRole('SUPER_ADMIN', 'ORG_ADMIN', 'HR_ADMIN');
+router.get('/autopilot', autopilotAdmins, aiController.getAutopilot);
+router.put('/autopilot', autopilotAdmins, aiController.updateAutopilot);
+router.post('/autopilot/:key/run', autopilotAdmins, aiCommandLimiter, aiController.runAutopilotJob);
 router.get('/conversations', aiController.getConversations);
 router.post('/conversations', aiController.createConversation);
 router.get('/conversations/:id/messages', aiController.getConversationMessages);

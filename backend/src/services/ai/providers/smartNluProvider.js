@@ -55,6 +55,128 @@ class SmartNluProvider extends AIProvider {
     }
 
     // ──────────────────────────────────────────────────────────────────────────
+    // 0.2 EVERYDAY QUESTIONS (read only; checked first so they never fall into broader rules)
+    // ──────────────────────────────────────────────────────────────────────────
+    const roles = (context && context.roles) || [];
+    const isStaffAdmin = roles.some(r => ['SUPER_ADMIN', 'ORG_ADMIN', 'HR_ADMIN', 'MANAGER', 'PAYROLL_MANAGER', 'FINANCE'].includes(r));
+    const isAction = /\b(apply|create|add|post|send|make|delete|remove|update|change|approve|reject|cancel|remind)\b/.test(lower);
+
+    if (/\b(did|have|am|was|has)\s+i\b.*\b(punch|clock|check|sign)(ed)?[\s-]*(in|out)\b/.test(lower) ||
+        /\b(am i|i am|i'm)\s+(punched|clocked|checked)\s+(in|out)\b/.test(lower) ||
+        /\bmy\s+(punch|attendance)\s+(status\s+)?today\b/.test(lower) ||
+        /\bwhat time did i\s+(punch|clock|check)/.test(lower)) {
+      return result('get_my_today_status');
+    }
+    if (!isAction && /\bholidays?\b/.test(lower)) {
+      return result('get_holidays');
+    }
+    if (!isAction && /\b(announcements?|notice ?board|company news|circulars?)\b/.test(lower)) {
+      return result('get_announcements');
+    }
+    if (/\b(who\s*is|who's|whos|who are)\s+my\s+(reporting\s+)?(manager|boss|supervisor|team\s*lead|lead|reporting)\b/.test(lower) ||
+        /\bmy\s+(reporting\s+)?(manager|supervisor|boss)\b/.test(lower) && !isAction) {
+      return result('get_my_manager');
+    }
+    if (/\b(salary|salaries|ctc|package|pay|paid|earns?|earning)\b/.test(lower) &&
+        /\b(everyone|everybody|others|other people|colleagues?|teammates?|team|his|her|their|all employees|each employee)\b/.test(lower) &&
+        !isStaffAdmin) {
+      return result('salary_privacy');
+    }
+    if (!isAction && /\b(expenses?|reimbursements?|claims?)\b/.test(lower)) {
+      if (isStaffAdmin && !/\bmy\b/.test(lower)) return result('get_pending_expenses');
+      return result('get_my_expenses');
+    }
+    if (!isAction && isStaffAdmin && /\b(applications?|applicants?|candidates?|resumes?|cvs?)\b/.test(lower)) {
+      return result('get_job_applications');
+    }
+    if (!isAction && isStaffAdmin && /\b(job|jobs|positions?|openings?|vacanc(y|ies)|hiring|requisitions?)\b/.test(lower)) {
+      return result('get_job_openings');
+    }
+    if (isStaffAdmin && /\bon leave\b/.test(lower) && /\b(today|now|currently|right now)\b/.test(lower) && !/\bam i\b/.test(lower)) {
+      return result('get_on_leave_today');
+    }
+    if (isStaffAdmin && !/\bdepartment/.test(lower) &&
+        /\b(how many (employees|people|staff|members)|headcount|total (employees|staff)|employee count|number of employees|team size)\b/.test(lower)) {
+      return result('get_headcount');
+    }
+    if (isStaffAdmin && !/\bmy\b/.test(lower) &&
+        (/\battendance\b.*\b(today|now)\b/.test(lower) || /\btoday'?s attendance\b/.test(lower))) {
+      return result('get_today_attendance_summary');
+    }
+
+    // ──────────────────────────────────────────────────────────────────────────
+    // 0.5 PRODUCTIVITY: DAILY BRIEFING, BULK ACTIONS, SALES LEADS
+    // ──────────────────────────────────────────────────────────────────────────
+    if (
+      (lower.includes('approve') && (lower.includes('low risk') || lower.includes('low-risk') || lower.includes('safe leave') || lower.includes('all safe')))
+    ) {
+      return result('approve_low_risk_leaves');
+    }
+
+    // Approve / reject one employee's pending leave: "approve leave for Rahul", "reject Rahul's leave"
+    const leaveDecision = clean.match(/^(approve|reject|decline)\s+(?:the\s+)?(?:leave(?:\s+request)?\s+(?:for|of)\s+(.+)|(.+?)(?:'s|’s)?\s+leave(?:\s+request)?)\s*$/i);
+    if (leaveDecision) {
+      const employee = (leaveDecision[2] || leaveDecision[3] || '').trim();
+      if (employee && !['my', 'all', 'pending'].includes(employee.toLowerCase())) {
+        const isApprove = leaveDecision[1].toLowerCase() === 'approve';
+        return result(isApprove ? 'approve_leave' : 'reject_leave', {
+          employee,
+          action: isApprove ? 'approve' : 'reject'
+        }, 0.95);
+      }
+    }
+
+    // Questions about who is missing attendance are read-only: list, never send.
+    if (
+      !/(remind|nudge|reminder|notify|send|ping|message)/.test(lower) &&
+      (/\b(who|which|list|show|how many|anyone|any one|everyone)\b.*\b(not|n't|yet to|missing|without|absent)\b.*\b(punch|punched|check(?:ed)?[ -]?in|clock(?:ed)?[ -]?in|attendance|marked)/.test(lower) ||
+       /\bmissing (punch|punches|attendance|check[ -]?ins?)\b/.test(lower))
+    ) {
+      return result('get_missing_punch');
+    }
+
+    if (
+      (lower.includes('remind') || lower.includes('nudge') || lower.includes('reminder')) &&
+      (lower.includes('punch') || lower.includes('check in') || lower.includes('check-in') || lower.includes('attendance') || lower.includes('not marked'))
+    ) {
+      return result('remind_missing_punch');
+    }
+
+    if (
+      lower.includes('demo request') ||
+      lower.includes('book a demo') ||
+      lower.includes('sales lead') ||
+      lower === 'leads' ||
+      lower.includes('new leads') ||
+      lower.includes('show leads') ||
+      lower.includes('hot leads') ||
+      lower.includes('website leads')
+    ) {
+      return result('get_demo_requests');
+    }
+
+    if (
+      lower.includes('briefing') ||
+      lower.includes('what should i do') ||
+      lower.includes('what do i need to do') ||
+      lower.includes('what needs my attention') ||
+      lower.includes('what is pending') ||
+      lower.includes("what's pending") ||
+      lower.includes('my to do') ||
+      lower.includes('my todo') ||
+      lower.includes('my to-do') ||
+      lower.includes('plan my day') ||
+      lower.includes('summarize my day') ||
+      lower.includes('summarise my day') ||
+      lower.includes('today\'s priorities') ||
+      lower.includes('todays priorities') ||
+      lower === 'good morning' ||
+      lower === 'morning'
+    ) {
+      return result('get_daily_briefing');
+    }
+
+    // ──────────────────────────────────────────────────────────────────────────
     // 1. EMPLOYEE CAPABILITIES (Self-Scoped)
     // ──────────────────────────────────────────────────────────────────────────
 

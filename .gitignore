@@ -14,6 +14,8 @@ uploads/*
 backend/uploads/*
 !backend/uploads/**/.gitkeep
 backend/uploads/**/*
+# Private files (attendance selfies) - never commit or serve publicly
+backend/storage/
 
 .DS_Store
 *.log
@@ -43,3 +45,36 @@ GoogleService-Info.plist
 frontend/android/app/release/
 scratch/
 
+# Playwright
+/test-results/
+/playwright-report/
+/blob-report/
+/playwright/.cache/
+/playwright/.auth/
+
+# ── Never in git: secrets, personal data, database dumps, build artefacts ──
+cpanel-quick-update/
+EMPLOYEE_PORTAL_CREDENTIALS.md
+HOSTINGER_DEPLOYMENT_GUIDE.md
+*.sql.gz
+/cpanel_database.sql
+/hostinger_database.sql
+presentation_assets/
+JMK_HRMS_Sales_Pitch_Deck.*
+.kiro/
+.github/
+/tests/
+/playwright.config.ts
+*.apk
+!backend/public/jmk-hrms.apk
+# Outdated reports and one-off developer scripts
+/PHASE_4A_FINAL_IMPLEMENTATION_REPORT.md
+/EMPLOYEE_PORTAL_TEST_REPORT.md
+/EMPLOYEE_PORTAL_SUMMARY.md
+/AI_COMMAND_CENTER_SUMMARY.md
+/CPANEL_DEPLOYMENT_GUIDE.md
+scripts/clean-test-data*.sql
+scripts/fix-*
+scripts/test-login.js
+scripts/check-users.js
+scripts/verify_localhost.js

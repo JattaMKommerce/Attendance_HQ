@@ -3,7 +3,87 @@ const PDFDocument = require('pdfkit');
 const path = require('path');
 const fs = require('fs');
 
+function isValidIndianMobile(phone) {
+  if (!phone || typeof phone !== 'string') return false;
+  // Clean whitespace, hyphens, parentheses, and leading +91, 91, or 0
+  const cleaned = phone.trim().replace(/[\s\-\(\)]/g, '').replace(/^(\+91|91|0)/, '');
+  return /^[6-9]\d{9}$/.test(cleaned);
+}
+
 class EmployeeController {
+  // ─── Batch Employee Creation ──────────────────────────────────────────────
+  async createEmployeesBatch(req, res, next) {
+    try {
+      const organizationId = req.user.organization_id;
+      const { employees } = req.body;
+
+      if (!Array.isArray(employees) || employees.length === 0) {
+        return res.status(400).json({ success: false, message: 'employees array is required and must not be empty' });
+      }
+
+      if (employees.length > 50) {
+        return res.status(400).json({ success: false, message: 'Maximum 50 employees per batch' });
+      }
+
+      const results = [];
+      const errors = [];
+
+      for (let i = 0; i < employees.length; i++) {
+        const emp = employees[i];
+        try {
+          // Validate required fields per employee
+          if (!emp.first_name || !emp.last_name || !emp.email || !emp.joining_date) {
+            errors.push({ index: i, name: `${emp.first_name || ''} ${emp.last_name || ''}`.trim() || `Employee ${i+1}`, error: 'Missing required fields (first_name, last_name, email, joining_date)' });
+            continue;
+          }
+          // Strict phone validation
+          if (emp.phone !== undefined && emp.phone !== null && String(emp.phone).trim() !== '') {
+            if (!isValidIndianMobile(String(emp.phone))) {
+              errors.push({ index: i, name: `${emp.first_name || ''} ${emp.last_name || ''}`.trim() || `Employee ${i+1}`, email: emp.email, error: 'Please enter a valid 10-digit Indian mobile number.' });
+              continue;
+            }
+          }
+          emp.terms_accepted = true;
+          const result = await employeeService.createEmployee(organizationId, emp);
+          results.push({
+            index: i,
+            success: true,
+            name: `${emp.first_name} ${emp.last_name}`,
+            employee_code: result.employee_code,
+            email: emp.email,
+            email_status: result.email_status || 'SAVED'
+          });
+        } catch (err) {
+          errors.push({
+            index: i,
+            name: `${emp.first_name || ''} ${emp.last_name || ''}`.trim() || `Employee ${i+1}`,
+            email: emp.email,
+            error: err.message
+          });
+        }
+      }
+
+      const successCount = results.length;
+      const failCount = errors.length;
+
+      return res.status(201).json({
+        success: true,
+        message: `Batch complete: ${successCount} onboarded successfully${failCount > 0 ? `, ${failCount} failed` : ''}.`,
+        data: {
+          created: results,
+          errors,
+          summary: {
+            total: employees.length,
+            success: successCount,
+            failed: failCount
+          }
+        }
+      });
+    } catch (error) {
+      next(error);
+    }
+  }
+
   async getEmployees(req, res, next) {
     try {
       const organizationId = req.user.organization_id;
@@ -56,6 +136,23 @@ class EmployeeController {
         return res.status(400).json({ success: false, message: 'Name and email cannot be empty' });
       }
 
+      // Validate Indian mobile number if provided
+      if (employeeData.phone !== undefined && employeeData.phone !== null && String(employeeData.phone).trim() !== '') {
+        if (!isValidIndianMobile(String(employeeData.phone))) {
+          return res.status(400).json({ success: false, message: 'Please enter a valid 10-digit Indian mobile number.' });
+        }
+      }
+      if (employeeData.emergency_contact_phone !== undefined && employeeData.emergency_contact_phone !== null && String(employeeData.emergency_contact_phone).trim() !== '') {
+        if (!isValidIndianMobile(String(employeeData.emergency_contact_phone))) {
+          return res.status(400).json({ success: false, message: 'Please enter a valid 10-digit Indian mobile number for Emergency Contact 1.' });
+        }
+      }
+      if (employeeData.emergency_contact_2_phone !== undefined && employeeData.emergency_contact_2_phone !== null && String(employeeData.emergency_contact_2_phone).trim() !== '') {
+        if (!isValidIndianMobile(String(employeeData.emergency_contact_2_phone))) {
+          return res.status(400).json({ success: false, message: 'Please enter a valid 10-digit Indian mobile number for Emergency Contact 2.' });
+        }
+      }
+
       // Check terms and conditions (default to true for HR/Admin onboarding creations if omitted)
       if (employeeData.terms_accepted === undefined || employeeData.terms_accepted === null) {
         employeeData.terms_accepted = true;
@@ -63,6 +160,33 @@ class EmployeeController {
 
       const result = await employeeService.createEmployee(organizationId, employeeData);
       
+      // Log activity and notify employee
+      try {
+        const activityLogService = require('../services/activityLogService');
+        const notificationService = require('../services/notificationService');
+        const actorName = `${req.user?.first_name || 'Admin'} ${req.user?.last_name || ''}`.trim();
+        await activityLogService.logActivity({
+          organizationId,
+          userId: result.user_id,
+          actorId: req.user?.id,
+          actorName,
+          action: 'EMPLOYEE_CREATED',
+          entityType: 'employee',
+          entityId: result.employee_id,
+          details: { name: `${employeeData.first_name} ${employeeData.last_name}`, employee_code: result.employee_code }
+        });
+        if (result.employee_id) {
+          await notificationService.notifyEmployee(result.employee_id, {
+            title: 'Welcome to the Team! 🎉',
+            message: `Your employee profile has been created with code ${result.employee_code}. Please complete your onboarding details!`,
+            type: 'onboarding',
+            actionUrl: '/app/employee/profile'
+          });
+        }
+      } catch (logErr) {
+        console.warn('[EmployeeController] Log/notification warning:', logErr.message);
+      }
+
       const message = result.is_updated
         ? 'Employee profile and onboarding credentials saved successfully!'
         : (result.email_status === 'SENT'
@@ -80,6 +204,60 @@ class EmployeeController {
       if (error.message.includes('already exists')) {
         return res.status(409).json({ success: false, message: error.message });
       }
+      next(error);
+    }
+  }
+
+  async getLoginPassword(req, res, next) {
+    try {
+      const db = require('../config/db');
+      const passwordVault = require('../services/passwordVault');
+      const [[emp]] = await db.query(
+        `SELECT e.id, e.user_id, e.first_name, e.last_name, e.employee_code,
+                (SELECT GROUP_CONCAT(r.name) FROM user_roles ur JOIN roles r ON r.id = ur.role_id WHERE ur.user_id = e.user_id) AS roles
+         FROM employees e WHERE e.id = ? AND e.organization_id = ?`,
+        [req.params.id, req.user.organization_id]
+      );
+      if (!emp) return res.status(404).json({ success: false, message: 'Employee not found' });
+      if (!emp.user_id) return res.json({ success: true, data: { has_account: false } });
+
+      // HR cannot read an admin's password, and an organisation admin cannot read a platform admin's.
+      const theirRoles = String(emp.roles || '').split(',');
+      const mine = req.user.roles || [];
+      const rank = (roles) => (roles.includes('SUPER_ADMIN') ? 3 : roles.includes('ORG_ADMIN') ? 2 : roles.includes('HR_ADMIN') ? 1 : 0);
+      if (emp.user_id !== req.user.id && rank(theirRoles) >= rank(mine)) {
+        return res.status(403).json({ success: false, message: 'You cannot view the password of an administrator at your level or above.' });
+      }
+
+      const info = await passwordVault.lookup(emp.user_id);
+      try {
+        const activityLogService = require('../services/activityLogService');
+        const [[viewer]] = await db.query('SELECT first_name, last_name, email FROM users WHERE id = ?', [req.user.id]);
+        await activityLogService.logActivity({
+          organizationId: req.user.organization_id,
+          userId: req.user.id,
+          actorId: req.user.id,
+          actorName: viewer ? (`${viewer.first_name || ''} ${viewer.last_name || ''}`.trim() || viewer.email) : undefined,
+          action: 'PASSWORD_VIEWED',
+          entityType: 'employee',
+          entityId: emp.id,
+          details: { employee_code: emp.employee_code }
+        });
+      } catch (logErr) {
+        console.warn('[EmployeeController] could not log password view:', logErr.message);
+      }
+
+      res.json({
+        success: true,
+        data: {
+          has_account: true,
+          password: info ? info.password : null,
+          is_temporary: info ? info.is_temporary : false,
+          changed_by_employee_at: info ? info.changed_by_employee_at : null,
+          set_at: info ? info.set_at : null
+        }
+      });
+    } catch (error) {
       next(error);
     }
   }
@@ -115,8 +293,50 @@ class EmployeeController {
       const employeeId = req.params.id;
       const employeeData = req.body;
       
+      // Validate Indian mobile number if provided
+      if (employeeData.phone !== undefined && employeeData.phone !== null && String(employeeData.phone).trim() !== '') {
+        if (!isValidIndianMobile(String(employeeData.phone))) {
+          return res.status(400).json({ success: false, message: 'Please enter a valid 10-digit Indian mobile number.' });
+        }
+      }
+      if (employeeData.emergency_contact_phone !== undefined && employeeData.emergency_contact_phone !== null && String(employeeData.emergency_contact_phone).trim() !== '') {
+        if (!isValidIndianMobile(String(employeeData.emergency_contact_phone))) {
+          return res.status(400).json({ success: false, message: 'Please enter a valid 10-digit Indian mobile number for Emergency Contact 1.' });
+        }
+      }
+      if (employeeData.emergency_contact_2_phone !== undefined && employeeData.emergency_contact_2_phone !== null && String(employeeData.emergency_contact_2_phone).trim() !== '') {
+        if (!isValidIndianMobile(String(employeeData.emergency_contact_2_phone))) {
+          return res.status(400).json({ success: false, message: 'Please enter a valid 10-digit Indian mobile number for Emergency Contact 2.' });
+        }
+      }
+
       const result = await employeeService.updateEmployee(organizationId, employeeId, employeeData);
       
+      // Log activity and notify employee
+      try {
+        const activityLogService = require('../services/activityLogService');
+        const notificationService = require('../services/notificationService');
+        const actorName = `${req.user?.first_name || 'Admin'} ${req.user?.last_name || ''}`.trim();
+        await activityLogService.logActivity({
+          organizationId,
+          userId: result?.user_id,
+          actorId: req.user?.id,
+          actorName,
+          action: 'EMPLOYEE_UPDATED',
+          entityType: 'employee',
+          entityId: employeeId,
+          details: { fields: Object.keys(employeeData).filter(k => employeeData[k] !== undefined) }
+        });
+        await notificationService.notifyEmployee(employeeId, {
+          title: 'Profile Updated by HR',
+          message: 'Your employee records were updated by HR Administration.',
+          type: 'profile_updated',
+          actionUrl: '/app/employee/profile'
+        });
+      } catch (logErr) {
+        console.warn('[EmployeeController] Log/notification warning:', logErr.message);
+      }
+
       res.status(200).json({
         success: true,
         message: 'Employee updated successfully',
@@ -146,6 +366,29 @@ class EmployeeController {
       
       const result = await employeeService.updateEmployeeStatus(organizationId, employeeId, status, changedBy);
       
+      try {
+        const activityLogService = require('../services/activityLogService');
+        const notificationService = require('../services/notificationService');
+        const actorName = `${req.user?.first_name || 'Admin'} ${req.user?.last_name || ''}`.trim();
+        await activityLogService.logActivity({
+          organizationId,
+          actorId: req.user?.id,
+          actorName,
+          action: `EMPLOYEE_STATUS_${String(status).toUpperCase()}`,
+          entityType: 'employee',
+          entityId: employeeId,
+          details: { status }
+        });
+        await notificationService.notifyEmployee(employeeId, {
+          title: `Status Changed to ${String(status).toUpperCase()}`,
+          message: `Your employment status has been updated to ${status}.`,
+          type: 'status_change',
+          actionUrl: '/app/employee/profile'
+        });
+      } catch (logErr) {
+        console.warn('[EmployeeController] Log/notification warning:', logErr.message);
+      }
+
       res.status(200).json({
         success: true,
         message: 'Employee status updated successfully',
@@ -167,6 +410,36 @@ class EmployeeController {
       res.status(200).json({
         success: true,
         message: 'Lookups retrieved successfully',
+        data: result
+      });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async createDepartment(req, res, next) {
+    try {
+      const organizationId = req.user.organization_id;
+      const { name, description } = req.body;
+      const result = await employeeService.createDepartment(organizationId, { name, description });
+      res.status(201).json({
+        success: true,
+        message: 'Department created successfully',
+        data: result
+      });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  async createDesignation(req, res, next) {
+    try {
+      const organizationId = req.user.organization_id;
+      const { name, description, level } = req.body;
+      const result = await employeeService.createDesignation(organizationId, { name, description, level });
+      res.status(201).json({
+        success: true,
+        message: 'Designation created successfully',
         data: result
       });
     } catch (error) {
@@ -363,19 +636,6 @@ class EmployeeController {
     }
   }
 
-  async resetTestData(req, res, next) {
-    try {
-      const organizationId = req.user.organization_id;
-      const result = await employeeService.resetTestData(organizationId);
-      res.status(200).json({
-        success: true,
-        message: result.message,
-        data: result
-      });
-    } catch (error) {
-      next(error);
-    }
-  }
 }
 
 module.exports = new EmployeeController();
