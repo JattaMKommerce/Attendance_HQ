@@ -78,3 +78,6 @@ scripts/fix-*
 scripts/test-login.js
 scripts/check-users.js
 scripts/verify_localhost.js
+
+# Build output of scripts/server-deploy.sh on the server
+.build/
