@@ -13,13 +13,13 @@ import './Login.css';
 // Code sign-in (WhatsApp/email) is built but switched off; set VITE_OTP_LOGIN=true (and OTP_LOGIN_ENABLED=true on the server) to offer it.
 const OTP_LOGIN = import.meta.env.VITE_OTP_LOGIN === 'true';
 
-// ── Test accounts (pre-production only) ───────────────────────────────────
-// One-click sign in for testing. Shown on the dev server, or in a web build made with
-// VITE_SHOW_TEST_ACCOUNTS=true. Never shown inside the Android/iOS app.
-const SHOW_TEST_ACCOUNTS = import.meta.env.DEV || import.meta.env.VITE_SHOW_TEST_ACCOUNTS === 'true';
+// ── Test accounts (company testing phase) ─────────────────────────────────
+// One-click sign in while the company tests the HRMS. Hide it before real use by building with
+// VITE_SHOW_TEST_ACCOUNTS=false. Never shown inside the Android/iOS app.
+const SHOW_TEST_ACCOUNTS = import.meta.env.VITE_SHOW_TEST_ACCOUNTS !== 'false';
+// Shared logins for the company testing phase (created by the server, see backend/src/config/testing.js).
 const TEST_ACCOUNTS = [
-  { key: 'admin', label: 'Admin', role: 'Organization & HR admin', identifier: 'hrms@jattamkommerce.com', password: 'hrms.jmk123' },
-  { key: 'employee', label: 'Employee', role: 'Employee portal', identifier: 'aishwaryasingh0217@gmail.com', password: 'password123' }
+  { key: 'admin', label: 'Admin', role: 'Organization & HR admin', identifier: 'admin1@jattamkommerce.com', password: 'admin123' }
 ];
 
 // Running inside the Android/iOS app (or the app's web mode): keep the screen focused on signing in.

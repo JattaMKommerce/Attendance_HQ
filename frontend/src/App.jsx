@@ -305,15 +305,15 @@ const AppRoutes = () => {
   );
 };
 
-import UpdatePromptModal from './components/common/UpdatePromptModal';
+import WhoAreYouCard from './components/presence/WhoAreYouCard';
 import CreatePasswordGate from './components/auth/CreatePasswordGate';
 
 const App = () => {
   return (
     <AuthProvider>
       <Router>
-        <UpdatePromptModal />
         <CreatePasswordGate />
+        <WhoAreYouCard />
         <AppRoutes />
       </Router>
     </AuthProvider>

@@ -83,12 +83,15 @@ app.use(cors({
   },
   credentials: true,
   methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-  allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'Accept', 'Origin']
+  allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'Accept', 'Origin', 'X-Actor-Name']
 }));
 
 // Keep the raw body so webhooks (e.g. WhatsApp) can verify HMAC signatures.
 app.use(express.json({ limit: '2mb', verify: (req, res, buf) => { req.rawBody = buf; } }));
 app.use(express.urlencoded({ extended: true }));
+
+// The name of the person at the keyboard (shared testing logins), for the activity log.
+app.use(require('./middleware/actorContext').actorContext);
 
 // Static files (photos, documents, and social media) served on both /uploads and /api/uploads (for Passenger)
 const { UPLOADS_DIR: uploadsPath } = require('./config/paths');
@@ -319,6 +322,7 @@ const publicRoutes = require('./routes/publicRoutes');
 const whatsappRoutes = require('./routes/whatsappRoutes');
 const fieldTrackingRoutes = require('./routes/fieldTrackingRoutes');
 const leadRoutes = require('./routes/leadRoutes');
+const presenceRoutes = require('./routes/presenceRoutes');
 
 const routeList = [
   ['/auth', authRoutes],
@@ -345,6 +349,7 @@ const routeList = [
   ['/whatsapp', whatsappRoutes],
   ['/field-team', fieldTrackingRoutes],
   ['/leads', leadRoutes],
+  ['/presence', presenceRoutes],
 ];
 
 // Mount on both /<path> and /api/<path> to support cPanel Passenger Base URL (/api) and standard reverse proxies
