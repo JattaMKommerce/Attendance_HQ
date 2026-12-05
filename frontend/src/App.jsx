@@ -14,6 +14,9 @@ import MobileEmployeeLayout from './components/layout/MobileEmployeeLayout';
 // Dashboards
 import Dashboard from './pages/dashboard/Dashboard';
 import PlatformDashboard from './pages/platform/PlatformDashboard';
+import LeadsCrm from './pages/leads/LeadsCrm';
+import WhatsappInbox from './pages/whatsapp/WhatsappInbox';
+const FieldTeam = React.lazy(() => import('./pages/field/FieldTeam'));
 import SocialFeed from './pages/social/SocialFeed';
 
 // Employees
@@ -39,7 +42,9 @@ import {
   EmployeeDirectory,
   MySettings,
   Announcements,
-  More
+  More,
+  EmployeeCalendar,
+  TeamChat
 } from './pages/employee';
 
 // Management Modules
@@ -72,6 +77,9 @@ import FinalSettlement from './pages/lifecycle/FinalSettlement';
 // Placeholders
 import Placeholder from './pages/placeholders/Placeholder';
 import AiAssistantPage from './pages/ai/AiAssistantPage';
+import Reports from './pages/reports/Reports';
+import Settings from './pages/settings/Settings';
+import Expenses from './pages/expenses/Expenses';
 
 const Unauthorized = () => (
   <div style={{ padding: '40px', textAlign: 'center' }}>
@@ -89,11 +97,7 @@ const mapPlaceholderRoutes = (routes, base) => {
 
 const appPlaceholders = [
   { path: 'incentives', title: 'Incentives' },
-  { path: 'expenses', title: 'Expenses' },
-  { path: 'documents', title: 'Documents' },
   { path: 'automation', title: 'Automation' },
-  { path: 'reports', title: 'Reports' },
-  { path: 'settings', title: 'Settings' }
 ];
 
 const platformPlaceholders = [
@@ -109,7 +113,14 @@ const platformPlaceholders = [
 ];
 
 const RootRedirect = () => {
-  const { user } = useContext(AuthContext);
+  const { user, loading } = useContext(AuthContext);
+  if (loading) {
+    return (
+      <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100vh', background: '#f8fafc' }}>
+        <div style={{ width: '32px', height: '32px', border: '3px solid #e2e8f0', borderTopColor: '#2563eb', borderRadius: '50%', animation: 'spin 1s linear infinite' }} />
+      </div>
+    );
+  }
   if (!user) return <Navigate to="/login" replace />;
   
   const userRoles = Array.isArray(user.roles) ? user.roles : (user.role ? [user.role] : []);
@@ -134,18 +145,41 @@ const RootRedirect = () => {
 };
 
 const RootHomeRoute = () => {
-  const { user } = useContext(AuthContext);
+  const { user, loading } = useContext(AuthContext);
 
-  // Check if running inside installed Mobile App (Capacitor Android/iOS, standalone PWA, localhost container)
-  const isApp = 
+  if (loading) {
+    return (
+      <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100vh', background: '#f8fafc' }}>
+        <div style={{ width: '32px', height: '32px', border: '3px solid #e2e8f0', borderTopColor: '#2563eb', borderRadius: '50%', animation: 'spin 1s linear infinite' }} />
+      </div>
+    );
+  }
+
+  // Check if running inside installed Mobile App (Capacitor Android/iOS, standalone PWA, mobile container, or app mode flag)
+  const isCapacitorNative = Boolean(
     (typeof Capacitor !== 'undefined' && typeof Capacitor.isNativePlatform === 'function' && Capacitor.isNativePlatform()) ||
-    (typeof window !== 'undefined' && typeof window.Capacitor !== 'undefined' && typeof window.Capacitor.isNativePlatform === 'function' && window.Capacitor.isNativePlatform()) ||
-    (typeof window !== 'undefined' && (window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true)) ||
-    (typeof window !== 'undefined' && window.location.protocol === 'capacitor:') ||
-    (typeof window !== 'undefined' && window.location.hostname === 'localhost' && !window.location.port) ||
-    (typeof window !== 'undefined' && (window.location.search.includes('platform=app') || window.location.search.includes('app=true') || localStorage.getItem('jmk_app_mode') === 'true'));
+    (typeof window !== 'undefined' && typeof window.Capacitor !== 'undefined' && typeof window.Capacitor.isNativePlatform === 'function' && window.Capacitor.isNativePlatform())
+  );
 
-  // Inside the mobile app: NEVER show the marketing website, show authentication page or direct workspace
+  const isStandalonePwa = typeof window !== 'undefined' && Boolean(
+    window.matchMedia?.('(display-mode: standalone)')?.matches ||
+    window.matchMedia?.('(display-mode: fullscreen)')?.matches ||
+    window.navigator?.standalone === true
+  );
+
+  const isAppContainer = typeof window !== 'undefined' && Boolean(
+    window.location.protocol === 'capacitor:' ||
+    window.location.protocol === 'ionic:' ||
+    (window.location.hostname === 'localhost' && !window.location.port) ||
+    window.location.search.includes('platform=app') ||
+    window.location.search.includes('app=true') ||
+    localStorage.getItem('jmk_app_mode') === 'true' ||
+    sessionStorage.getItem('jmk_app_mode') === 'true'
+  );
+
+  const isApp = isCapacitorNative || isStandalonePwa || isAppContainer;
+
+  // Inside the mobile app: NEVER show the marketing website, show direct authentication page or dashboard
   if (isApp) {
     if (user) {
       return <RootRedirect />;
@@ -153,7 +187,10 @@ const RootHomeRoute = () => {
     return <Navigate to="/login" replace />;
   }
 
-  // On standard web browser: show public product website
+  // On standard web browser: if logged in, go to dashboard; else show public website
+  if (user) {
+    return <RootRedirect />;
+  }
   return <Website />;
 };
 
@@ -211,6 +248,15 @@ const AppRoutes = () => {
           <Route path="assets" element={<Assets />} />
           <Route path="offboarding" element={<Offboarding />} />
           <Route path="ai" element={<AiAssistantPage />} />
+          <Route path="leads" element={<LeadsCrm />} />
+          <Route path="whatsapp" element={<WhatsappInbox />} />
+          <Route path="field-team" element={<React.Suspense fallback={<div style={{ padding: 24 }}>Loading…</div>}><FieldTeam /></React.Suspense>} />
+          
+          {/* New fully-built modules */}
+          <Route path="reports" element={<Reports />} />
+          <Route path="settings" element={<Settings />} />
+          <Route path="expenses" element={<Expenses />} />
+          <Route path="documents" element={<Placeholder title="Documents" />} />
           
           {/* Employee Lifecycle */}
           <Route path="lifecycle/probation" element={<Probation />} />
@@ -229,7 +275,8 @@ const AppRoutes = () => {
             <Route path="employee/roster" element={<Roster />} />
             <Route path="employee/leave" element={<MyLeave />} />
             <Route path="employee/leave/apply" element={<ApplyLeave />} />
-            <Route path="employee/calendar" element={<Placeholder title="Company Calendar" />} />
+            <Route path="employee/calendar" element={<EmployeeCalendar />} />
+            <Route path="employee/chat" element={<TeamChat />} />
             <Route path="employee/payslips" element={<MyPayslips />} />
             <Route path="employee/documents" element={<MyDocuments />} />
             <Route path="employee/requests" element={<Placeholder title="My Requests" />} />
@@ -248,6 +295,7 @@ const AppRoutes = () => {
       <Route element={<ProtectedRoute allowedRoles={['SUPER_ADMIN']} />}>
         <Route path="/platform" element={<AppShell />}>
           <Route path="dashboard" element={<PlatformDashboard />} />
+          <Route path="leads" element={<LeadsCrm />} />
           {mapPlaceholderRoutes(platformPlaceholders)}
         </Route>
       </Route>
@@ -258,12 +306,14 @@ const AppRoutes = () => {
 };
 
 import UpdatePromptModal from './components/common/UpdatePromptModal';
+import CreatePasswordGate from './components/auth/CreatePasswordGate';
 
 const App = () => {
   return (
     <AuthProvider>
       <Router>
         <UpdatePromptModal />
+        <CreatePasswordGate />
         <AppRoutes />
       </Router>
     </AuthProvider>

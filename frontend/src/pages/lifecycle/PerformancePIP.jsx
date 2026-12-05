@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { TrendingDown, Search, Plus, X, CheckCircle, Clock, Activity, AlertCircle, ArrowLeft } from 'lucide-react';
 import { fetchLifecycleContext } from './lifecycleHelper';
 import EmployeePicker from '../../components/common/EmployeePicker';
+import { sendNotification } from '../../services/notificationApi';
 
 const INITIAL_PIP_DATA = [];
 
@@ -76,6 +77,7 @@ export default function PerformancePIP() {
 
     const newRecord = {
       id: empCode,
+      rawId: emp?.id,
       name: empName,
       department: emp?.department_name || emp?.department || formData.department || 'Operations',
       designation: emp?.designation_name || emp?.designation || formData.designation || 'Associate',
@@ -89,12 +91,36 @@ export default function PerformancePIP() {
       targets: formData.targets.split('\n').filter(Boolean)
     };
 
+    if (emp?.id) {
+      sendNotification({
+        employee_id: emp.id,
+        title: `New ${modalType} Assigned 📈`,
+        message: `A new ${modalType} has been assigned for period: ${formData.period || 'current quarter'} with established targets.`,
+        type: 'performance_pip',
+        action_url: '/app/employee/profile'
+      });
+    }
+
     setTableData(prev => [newRecord, ...prev]);
     setShowModal(false);
-    showAlert(`Success: ${modalType} created for ${empName}!`);
+    showAlert(`Success: ${modalType} created & employee notified!`);
   };
 
   const handleStatusUpdate = (empId, newStatus) => {
+    const targetItem = tableData.find(item => item.id === empId);
+    const targetEmp = employees.find(e => e.employee_code === empId || e.id?.toString() === empId?.toString() || e.name === empId);
+    const dbEmpId = targetItem?.rawId || targetEmp?.id;
+
+    if (dbEmpId) {
+      sendNotification({
+        employee_id: dbEmpId,
+        title: `Performance / PIP: ${newStatus} 🎯`,
+        message: `Your ${targetItem?.type || 'performance'} review status has been updated to "${newStatus}".`,
+        type: 'performance_pip',
+        action_url: '/app/employee/profile'
+      });
+    }
+
     setTableData(prev => prev.map(item => {
       if (item.id === empId) {
         return {
@@ -114,7 +140,7 @@ export default function PerformancePIP() {
       }));
     }
 
-    showAlert(`Action Recorded: Status updated to "${newStatus}"!`);
+    showAlert(`Action Recorded: Status updated to "${newStatus}" & employee notified!`);
   };
 
   const showAlert = (msg) => {

@@ -1,11 +1,12 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Monitor, Plus, Search, Filter, X, CheckCircle,
   Edit2, RotateCcw, Laptop, Smartphone, Car, Package,
-  Armchair, Printer as PrinterIcon, Wifi, HardDrive, AlertCircle, ArrowLeft
+  Armchair, Printer as PrinterIcon, Wifi, HardDrive, AlertCircle, ArrowLeft, RefreshCw
 } from 'lucide-react';
 import EmployeePicker from '../../components/common/EmployeePicker';
+import { assetApi } from '../../services/assetApi';
 
 // ── Asset type config ──────────────────────────────────────────────────────
 const ASSET_TYPES = [
@@ -23,12 +24,10 @@ const ASSET_TYPES = [
 const CONDITIONS   = ['Excellent', 'Good', 'Fair', 'Needs Repair', 'Damaged'];
 const STATUSES     = ['Assigned', 'Available', 'Under Maintenance', 'Damaged', 'Lost'];
 
-const STORAGE_KEY  = 'hrms_assets_v1';
+const STORAGE_KEY  = 'hrms_assets_v1_legacy';
 
-function loadAssets() {
-  try { return JSON.parse(localStorage.getItem(STORAGE_KEY)) || []; } catch { return []; }
-}
-function saveAssets(list) { localStorage.setItem(STORAGE_KEY, JSON.stringify(list)); }
+function loadAssets() { return []; } // legacy stub — now uses API
+function saveAssets(list) {} // noop
 
 const nextId = (list) => `AST-${String((list.length + 1)).padStart(4, '0')}`;
 
@@ -77,6 +76,7 @@ function AssetFormModal({ initial, onSave, onClose }) {
     if (emp) {
       setForm(f => ({
         ...f,
+        rawEmployeeId: emp.id,
         employeeName: emp.name,
         employeeId: emp.employee_code || emp.id,
         department: emp.department || ''
@@ -84,6 +84,7 @@ function AssetFormModal({ initial, onSave, onClose }) {
     } else {
       setForm(f => ({
         ...f,
+        rawEmployeeId: null,
         employeeName: '',
         employeeId: '',
         department: ''
@@ -208,7 +209,9 @@ function AssetFormModal({ initial, onSave, onClose }) {
 // ── Main Assets page ───────────────────────────────────────────────────────
 export default function Assets() {
   const navigate = useNavigate();
-  const [assets,       setAssets]       = useState(loadAssets);
+  const [assets,       setAssets]       = useState([]);
+  const [loading,      setLoading]      = useState(true);
+  const [refreshing,   setRefreshing]   = useState(false);
   const [search,       setSearch]       = useState('');
   const [typeFilter,   setTypeFilter]   = useState('All');
   const [statusFilter, setStatusFilter] = useState('All');
@@ -216,49 +219,125 @@ export default function Assets() {
   const [editAsset,    setEditAsset]    = useState(null);
   const [toast,        setToast]        = useState(null);
   const [viewAsset,    setViewAsset]    = useState(null);
+  const [stats,        setStats]        = useState({ total: 0, assigned: 0, available: 0, issues: 0 });
 
   const showToast = (msg) => setToast(msg);
 
-  const persist = (list) => { setAssets(list); saveAssets(list); };
+  const fetchAssets = useCallback(async () => {
+    try {
+      setRefreshing(true);
+      const params = {};
+      if (typeFilter !== 'All') params.asset_type = typeFilter;
+      if (statusFilter !== 'All') params.status = statusFilter;
+      if (search) params.search = search;
+      const [assetsRes, statsRes] = await Promise.all([
+        assetApi.getAssets(params),
+        assetApi.getStats(),
+      ]);
+      if (assetsRes.data.success) setAssets(assetsRes.data.data || []);
+      if (statsRes.data.success) setStats(statsRes.data.data || {});
+    } catch (err) {
+      console.error('Assets fetch error:', err);
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
+  }, [typeFilter, statusFilter, search]);
 
-  const handleAdd = (form) => {
-    const newAsset = { ...form, id: nextId(assets), createdAt: new Date().toISOString() };
-    persist([...assets, newAsset]);
-    setShowModal(false);
-    showToast(`Asset "${form.assetName}" added successfully.`);
+  useEffect(() => { fetchAssets(); }, [fetchAssets]);
+
+  const persist = async () => {}; // no-op, kept for compat
+
+  const handleAdd = async (form) => {
+    try {
+      const payload = {
+        asset_type: form.assetType,
+        asset_name: form.assetName,
+        serial_no: form.serialNo,
+        condition_status: form.condition,
+        status: form.status,
+        notes: form.notes,
+        assigned_to_user_id: form.rawEmployeeId || null,
+        assigned_date: form.dateIssued || null,
+      };
+      await assetApi.createAsset(payload);
+      setShowModal(false);
+      showToast(`Asset "${form.assetName}" added successfully.`);
+      fetchAssets();
+    } catch (err) {
+      showToast(err.response?.data?.message || 'Failed to create asset');
+    }
   };
 
-  const handleEdit = (form) => {
-    persist(assets.map(a => a.id === editAsset.id ? { ...a, ...form } : a));
-    setEditAsset(null);
-    showToast(`Asset "${form.assetName}" updated.`);
+  const handleEdit = async (form) => {
+    try {
+      const payload = {
+        asset_type: form.assetType,
+        asset_name: form.assetName,
+        serial_no: form.serialNo,
+        condition_status: form.condition,
+        status: form.status,
+        notes: form.notes,
+        assigned_to_user_id: form.rawEmployeeId || null,
+      };
+      await assetApi.updateAsset(editAsset.id, payload);
+      setEditAsset(null);
+      showToast(`Asset "${form.assetName}" updated.`);
+      fetchAssets();
+    } catch (err) {
+      showToast(err.response?.data?.message || 'Failed to update asset');
+    }
   };
 
-  const handleReturn = (id) => {
-    persist(assets.map(a => a.id === id ? { ...a, status: 'Available', employeeName: '', employeeId: '', department: '', dateReturned: new Date().toISOString().split('T')[0] } : a));
-    showToast('Asset marked as returned.');
+  const handleReturn = async (id) => {
+    try {
+      await assetApi.returnAsset(id, { return_date: new Date().toISOString().split('T')[0] });
+      showToast('Asset marked as returned.');
+      fetchAssets();
+    } catch (err) {
+      showToast('Failed to return asset');
+    }
   };
 
-  const handleDelete = (id) => {
+  const handleDelete = async (id) => {
     if (!window.confirm('Delete this asset record?')) return;
-    persist(assets.filter(a => a.id !== id));
-    showToast('Asset deleted.');
+    try {
+      await assetApi.deleteAsset(id);
+      showToast('Asset deleted.');
+      if (viewAsset?.id === id) setViewAsset(null);
+      fetchAssets();
+    } catch (err) {
+      showToast('Failed to delete');
+    }
   };
 
-  // Filter
-  const filtered = assets.filter(a => {
+  // Map API fields to display fields
+  const mapAsset = (a) => ({
+    ...a,
+    assetType: a.asset_type || 'Other',
+    assetName: a.asset_name || a.assetName || '',
+    serialNo: a.serial_no || '',
+    condition: a.condition_status || a.condition || 'Good',
+    employeeName: a.assigned_first ? `${a.assigned_first} ${a.assigned_last}` : (a.employeeName || ''),
+    employeeId: a.employee_code || a.employeeId || '',
+    department: a.department_name || a.department || '',
+    dateIssued: a.assigned_date || a.dateIssued || '',
+  });
+
+  // Filter on client side (already filtered server-side, but for instant UI)
+  const filtered = assets.map(mapAsset).filter(a => {
     const q = search.toLowerCase();
-    const matchSearch = !q || a.assetName.toLowerCase().includes(q) || a.employeeName?.toLowerCase().includes(q) || a.serialNo?.toLowerCase().includes(q) || a.id.toLowerCase().includes(q);
+    const matchSearch = !q || a.assetName.toLowerCase().includes(q) || a.employeeName?.toLowerCase().includes(q) || a.serialNo?.toLowerCase().includes(q) || String(a.id).includes(q);
     const matchType   = typeFilter   === 'All' || a.assetType   === typeFilter;
     const matchStatus = statusFilter === 'All' || a.status      === statusFilter;
     return matchSearch && matchType && matchStatus;
   });
 
-  // KPIs
-  const kpiTotal    = assets.length;
-  const kpiAssigned = assets.filter(a => a.status === 'Assigned').length;
-  const kpiAvail    = assets.filter(a => a.status === 'Available').length;
-  const kpiIssue    = assets.filter(a => ['Damaged','Lost','Under Maintenance'].includes(a.status)).length;
+  // KPIs from stats endpoint
+  const kpiTotal    = stats.total || assets.length;
+  const kpiAssigned = stats.assigned || assets.filter(a => a.status === 'Assigned').length;
+  const kpiAvail    = stats.available || assets.filter(a => a.status === 'Available').length;
+  const kpiIssue    = stats.issues || assets.filter(a => ['Damaged','Lost','Under Maintenance'].includes(a.status)).length;
 
   const fmtDate = (d) => { try { return d ? new Date(d).toLocaleDateString('en-IN', { day:'2-digit', month:'short', year:'numeric' }) : '—'; } catch { return d || '—'; } };
 

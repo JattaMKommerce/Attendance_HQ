@@ -9,25 +9,39 @@ const db = require('../../../config/db');
  */
 async function getMySalarySlip(organizationId, userContext, dateObj) {
   const userId = userContext.id;
-  const monthName = dateObj.monthName || 'September';
-  const year = dateObj.year || new Date().getFullYear();
+  dateObj = dateObj || {};
+  const monthNames = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+  const askedForMonth = Boolean(dateObj.monthName || dateObj.month);
+  // No month given ("show my last payslip"): the most recent payslip, else last month's estimate.
+  const fallback = new Date(new Date().getFullYear(), new Date().getMonth() - 1, 1);
+  const monthName = dateObj.monthName || (dateObj.month ? monthNames[Number(dateObj.month) - 1] : monthNames[fallback.getMonth()]);
+  const year = dateObj.year || (askedForMonth ? new Date().getFullYear() : fallback.getFullYear());
 
-  // Find payslip
-  const [payslips] = await db.query(
-    `SELECT p.*, r.run_month, r.run_year, r.status as run_status
-     FROM payslips p
-     JOIN payroll_runs r ON p.payroll_run_id = r.id
-     WHERE p.user_id = ? AND p.organization_id = ?
-       AND (LOWER(r.run_month) = LOWER(?) OR r.run_month = ?)
-       AND r.run_year = ?
-     LIMIT 1`,
-    [userId, organizationId, monthName, dateObj.month, year]
-  );
+  const [payslips] = askedForMonth
+    ? await db.query(
+      `SELECT p.*, r.run_month, r.run_year, r.status as run_status
+       FROM payslips p
+       JOIN payroll_runs r ON p.payroll_run_id = r.id
+       WHERE p.user_id = ? AND p.organization_id = ?
+         AND (LOWER(r.run_month) = LOWER(?) OR r.run_month = ?)
+         AND r.run_year = ?
+       LIMIT 1`,
+      [userId, organizationId, monthName, dateObj.month || null, year]
+    )
+    : await db.query(
+      `SELECT p.*, r.run_month, r.run_year, r.status as run_status
+       FROM payslips p
+       JOIN payroll_runs r ON p.payroll_run_id = r.id
+       WHERE p.user_id = ? AND p.organization_id = ?
+       ORDER BY r.run_year DESC, r.id DESC
+       LIMIT 1`,
+      [userId, organizationId]
+    );
 
   if (payslips.length === 0) {
     // Check if employee has salary structure configured in employees table
     const [empSalary] = await db.query(
-      `SELECT gross_salary, basic_salary, hra, deductions, incentives
+      `SELECT id, gross_salary, basic_salary, hra, deductions, incentives
        FROM employees WHERE user_id = ? AND organization_id = ?`,
       [userId, organizationId]
     );
@@ -37,7 +51,6 @@ async function getMySalarySlip(organizationId, userContext, dateObj) {
       const gross = parseFloat(s.gross_salary || 0);
 
       // Month calculation
-      const monthNames = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
       let targetMonthIdx = monthNames.findIndex(m => m.toLowerCase() === monthName.toLowerCase());
       if (targetMonthIdx === -1) targetMonthIdx = new Date().getMonth();
       const targetMonthNum = targetMonthIdx + 1;
@@ -47,9 +60,9 @@ async function getMySalarySlip(organizationId, userContext, dateObj) {
       // Check approved leaves & recorded absences
       const [leaves] = await db.query(
         `SELECT SUM(total_days) as total_leaves FROM leave_requests 
-         WHERE (employee_id = ? OR user_id = ?) AND organization_id = ? AND status = 'approved'
+         WHERE employee_id = ? AND organization_id = ? AND status = 'approved'
            AND MONTH(start_date) = ? AND YEAR(start_date) = ?`,
-        [s.id, userId, organizationId, targetMonthNum, year]
+        [s.id, organizationId, targetMonthNum, year]
       );
       const [absents] = await db.query(
         `SELECT COUNT(*) as absent_count FROM attendance_records

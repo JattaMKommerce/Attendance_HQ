@@ -120,14 +120,21 @@ api.interceptors.response.use(
           return api(originalRequest);
         }
       } catch (refreshError) {
-        // If refresh fails, clear tokens and redirect to login if not already there
+        // If refresh fails, clear tokens, set session expired notification, and redirect to login if not already there
         localStorage.removeItem('accessToken');
         localStorage.removeItem('refreshToken');
+        localStorage.removeItem('currentUser');
+        sessionStorage.setItem('jmk_session_expired', 'true');
         if (typeof window !== 'undefined' && window.location.pathname !== '/login') {
-          window.location.href = '/login';
+          window.location.href = '/login?session_expired=1';
         }
         return Promise.reject(refreshError);
       }
+    }
+
+    // Still on an HR-generated temporary password: show the "create your password" screen.
+    if (error.response?.status === 403 && error.response?.data?.code === 'PASSWORD_CHANGE_REQUIRED' && typeof window !== 'undefined') {
+      window.dispatchEvent(new Event('jmk:password-change-required'));
     }
 
     return Promise.reject(error);

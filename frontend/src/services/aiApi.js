@@ -126,6 +126,38 @@ export const aiApi = {
   async triggerInsightDetection() {
     const res = await api.post('/ai/insights/detect');
     return res.data;
+  },
+
+  /**
+   * Stella daily briefing: ranked to-do list with one-click actions
+   */
+  async getBriefing() {
+    const res = await api.get('/ai/briefing');
+    return res.data;
+  },
+
+  /**
+   * Run a one-click briefing action ('approve_low_risk_leaves' | 'remind_missing_punch')
+   */
+  async runBriefingAction(action) {
+    const res = await api.post('/ai/briefing/actions', { action });
+    return res.data;
+  },
+
+  /** Stella autopilot: routine follow-ups that run on their own. */
+  async getAutopilot() {
+    const res = await api.get('/ai/autopilot');
+    return res.data;
+  },
+
+  async updateAutopilot(changes) {
+    const res = await api.put('/ai/autopilot', changes);
+    return res.data;
+  },
+
+  async runAutopilotJob(key) {
+    const res = await api.post(`/ai/autopilot/${key}/run`);
+    return res.data;
   }
 };
 

@@ -559,17 +559,76 @@
   to   { opacity: 0; }
 }
 
+@keyframes fadeIn {
+  from { opacity: 0; }
+  to   { opacity: 1; }
+}
+
+@keyframes slideInRight {
+  from { transform: translateX(100%); }
+  to   { transform: translateX(0); }
+}
+
+/* ─── Desktop Header for Employee Portal ────────────────────────── */
+.desktop-emp-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 68px;
+  background: #ffffff;
+  border-bottom: 1px solid var(--border);
+  padding: 0 28px;
+  position: sticky;
+  top: 0;
+  z-index: 50;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
+}
+
+.desktop-emp-nav-link {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  text-decoration: none;
+  transition: all 0.15s ease;
+}
+
+.desktop-emp-nav-link:hover {
+  background: #f1f5f9;
+  color: var(--text-primary);
+}
+
+.desktop-emp-nav-link.active {
+  background: #eff6ff;
+  color: var(--brand-blue);
+  font-weight: 700;
+}
+
 /* ─── Desktop & Mobile Overrides ─────────────────────────────────── */
 @media (min-width: 769px) {
   .bottom-nav     { display: none !important; }
-  .mobile-main-content { padding-bottom: 24px; }
+  .mobile-main-content { 
+    max-width: 1200px; 
+    margin: 0 auto; 
+    width: 100%;
+    padding: 24px 20px;
+    padding-bottom: 40px;
+  }
   .mobile-only    { display: none !important; }
   .mobile-header,
   .mobile-page-header { display: none !important; }
+  .desktop-emp-header { display: flex !important; }
 }
 
 @media (max-width: 768px) {
   .desktop-only   { display: none !important; }
+  .desktop-emp-header { display: none !important; }
+  .mobile-header,
+  .mobile-page-header { display: flex !important; }
   
   /* When inside employee portal on mobile or native app, hide desktop AppShell topbar & sidebar */
   .app-shell.is-employee-portal .sidebar,

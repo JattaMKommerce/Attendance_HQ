@@ -5,7 +5,7 @@ import { FileText } from 'lucide-react';
 const LeaveRequests = ({ highlightId, employeeSearch }) => {
   const [requests, setRequests] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [filter, setFilter] = useState('pending');
+  const [filter, setFilter] = useState('all');
   const [search, setSearch] = useState(employeeSearch || '');
   const [targetId, setTargetId] = useState(highlightId ? String(highlightId) : null);
 
@@ -92,17 +92,35 @@ const LeaveRequests = ({ highlightId, employeeSearch }) => {
 
   return (
     <div className="leave-requests">
-      <div style={{ marginBottom: '16px', display: 'flex', gap: '10px', alignItems: 'center', flexWrap: 'wrap' }}>
-        <select 
-          value={filter} 
-          onChange={e => setFilter(e.target.value)}
-          style={{ padding: '8px 12px', borderRadius: '6px', border: '1px solid #d1d5db' }}
-        >
-          <option value="pending">Pending Requests</option>
-          <option value="approved">Approved</option>
-          <option value="rejected">Rejected</option>
-          <option value="all">All Requests</option>
-        </select>
+      <div style={{ marginBottom: '16px', display: 'flex', gap: '12px', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+          {[
+            { id: 'all', label: 'All Requests' },
+            { id: 'pending', label: 'Pending' },
+            { id: 'approved', label: 'Approved' },
+            { id: 'rejected', label: 'Rejected' },
+          ].map(tab => (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setFilter(tab.id)}
+              style={{
+                padding: '6px 14px',
+                borderRadius: '20px',
+                border: '1px solid',
+                borderColor: filter === tab.id ? '#2563eb' : '#cbd5e1',
+                backgroundColor: filter === tab.id ? '#eff6ff' : '#ffffff',
+                color: filter === tab.id ? '#2563eb' : '#475569',
+                fontSize: '13px',
+                fontWeight: 600,
+                cursor: 'pointer',
+                transition: 'all 0.15s ease'
+              }}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
         <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
           <input 
             type="text"

@@ -130,7 +130,7 @@ class InsightDetectionService {
        LEFT JOIN departments d ON e.department_id = d.id
        WHERE ar.organization_id = ? 
          AND e.status IN ('active', 'probation')
-         AND ar.date >= DATE_SUB(CURDATE(), INTERVAL 30 DAY)
+         AND ar.date >= DATE_SUB(DATE(CONVERT_TZ(UTC_TIMESTAMP(), '+00:00', '+05:30')), INTERVAL 30 DAY)
        ORDER BY ar.employee_id ASC, ar.date ASC`,
       [organizationId]
     );
@@ -251,7 +251,7 @@ class InsightDetectionService {
        JOIN employees e ON ar.employee_id = e.id
        JOIN departments d ON e.department_id = d.id
        WHERE ar.organization_id = ?
-         AND ar.date >= DATE_FORMAT(CURDATE(), '%Y-%m-01')
+         AND ar.date >= DATE_FORMAT(DATE(CONVERT_TZ(UTC_TIMESTAMP(), '+00:00', '+05:30')), '%Y-%m-01')
          AND ar.status NOT IN ('weekend', 'holiday')
        GROUP BY e.department_id, d.name
        HAVING total_records >= 5`,
@@ -418,14 +418,14 @@ class InsightDetectionService {
               o.id AS onboarding_id, o.employee_id, 
               e.first_name, e.last_name, e.department_id, 
               d.name AS department_name,
-              DATEDIFF(CURDATE(), t.due_date) AS days_overdue
+              DATEDIFF(DATE(CONVERT_TZ(UTC_TIMESTAMP(), '+00:00', '+05:30')), t.due_date) AS days_overdue
        FROM employee_onboarding_tasks t
        JOIN employee_onboarding o ON t.employee_onboarding_id = o.id
        JOIN employees e ON o.employee_id = e.id
        LEFT JOIN departments d ON e.department_id = d.id
        WHERE t.organization_id = ?
          AND t.status = 'pending'
-         AND t.due_date < CURDATE()
+         AND t.due_date < DATE(CONVERT_TZ(UTC_TIMESTAMP(), '+00:00', '+05:30'))
        ORDER BY days_overdue DESC`,
       [organizationId]
     );
@@ -475,13 +475,13 @@ class InsightDetectionService {
               e.joining_date, e.department_id, d.name AS department_name,
               e.resume_url,
               COUNT(doc.id) AS doc_count,
-              DATEDIFF(CURDATE(), e.joining_date) AS days_since_joining
+              DATEDIFF(DATE(CONVERT_TZ(UTC_TIMESTAMP(), '+00:00', '+05:30')), e.joining_date) AS days_since_joining
        FROM employees e
        LEFT JOIN departments d ON e.department_id = d.id
        LEFT JOIN documents doc ON e.id = doc.employee_id AND doc.status = 'active'
        WHERE e.organization_id = ?
          AND e.status IN ('active', 'probation')
-         AND e.joining_date <= DATE_SUB(CURDATE(), INTERVAL 3 DAY)
+         AND e.joining_date <= DATE_SUB(DATE(CONVERT_TZ(UTC_TIMESTAMP(), '+00:00', '+05:30')), INTERVAL 3 DAY)
        GROUP BY e.id, e.first_name, e.last_name, e.employee_code, e.joining_date, e.department_id, d.name, e.resume_url
        HAVING doc_count = 0 AND (e.resume_url IS NULL OR e.resume_url = '')`,
       [organizationId]
@@ -529,15 +529,15 @@ class InsightDetectionService {
 
     const [rows] = await db.query(
       `SELECT e.department_id, d.name AS department_name,
-              SUM(CASE WHEN ar.date BETWEEN DATE_SUB(CURDATE(), INTERVAL 14 DAY) AND DATE_SUB(CURDATE(), INTERVAL 8 DAY) THEN 1 ELSE 0 END) AS p1_total,
-              SUM(CASE WHEN ar.date BETWEEN DATE_SUB(CURDATE(), INTERVAL 14 DAY) AND DATE_SUB(CURDATE(), INTERVAL 8 DAY) AND ar.status IN ('present', 'wfh') THEN 1 ELSE 0 END) AS p1_present,
-              SUM(CASE WHEN ar.date BETWEEN DATE_SUB(CURDATE(), INTERVAL 7 DAY) AND DATE_SUB(CURDATE(), INTERVAL 1 DAY) THEN 1 ELSE 0 END) AS p2_total,
-              SUM(CASE WHEN ar.date BETWEEN DATE_SUB(CURDATE(), INTERVAL 7 DAY) AND DATE_SUB(CURDATE(), INTERVAL 1 DAY) AND ar.status IN ('present', 'wfh') THEN 1 ELSE 0 END) AS p2_present
+              SUM(CASE WHEN ar.date BETWEEN DATE_SUB(DATE(CONVERT_TZ(UTC_TIMESTAMP(), '+00:00', '+05:30')), INTERVAL 14 DAY) AND DATE_SUB(DATE(CONVERT_TZ(UTC_TIMESTAMP(), '+00:00', '+05:30')), INTERVAL 8 DAY) THEN 1 ELSE 0 END) AS p1_total,
+              SUM(CASE WHEN ar.date BETWEEN DATE_SUB(DATE(CONVERT_TZ(UTC_TIMESTAMP(), '+00:00', '+05:30')), INTERVAL 14 DAY) AND DATE_SUB(DATE(CONVERT_TZ(UTC_TIMESTAMP(), '+00:00', '+05:30')), INTERVAL 8 DAY) AND ar.status IN ('present', 'wfh') THEN 1 ELSE 0 END) AS p1_present,
+              SUM(CASE WHEN ar.date BETWEEN DATE_SUB(DATE(CONVERT_TZ(UTC_TIMESTAMP(), '+00:00', '+05:30')), INTERVAL 7 DAY) AND DATE_SUB(DATE(CONVERT_TZ(UTC_TIMESTAMP(), '+00:00', '+05:30')), INTERVAL 1 DAY) THEN 1 ELSE 0 END) AS p2_total,
+              SUM(CASE WHEN ar.date BETWEEN DATE_SUB(DATE(CONVERT_TZ(UTC_TIMESTAMP(), '+00:00', '+05:30')), INTERVAL 7 DAY) AND DATE_SUB(DATE(CONVERT_TZ(UTC_TIMESTAMP(), '+00:00', '+05:30')), INTERVAL 1 DAY) AND ar.status IN ('present', 'wfh') THEN 1 ELSE 0 END) AS p2_present
        FROM attendance_records ar
        JOIN employees e ON ar.employee_id = e.id
        JOIN departments d ON e.department_id = d.id
        WHERE ar.organization_id = ?
-         AND ar.date >= DATE_SUB(CURDATE(), INTERVAL 14 DAY)
+         AND ar.date >= DATE_SUB(DATE(CONVERT_TZ(UTC_TIMESTAMP(), '+00:00', '+05:30')), INTERVAL 14 DAY)
          AND ar.status NOT IN ('weekend', 'holiday')
        GROUP BY e.department_id, d.name
        HAVING p1_total >= 5 AND p2_total >= 5`,
@@ -599,8 +599,8 @@ class InsightDetectionService {
        LEFT JOIN departments d ON e.department_id = d.id
        WHERE e.organization_id = ?
          AND e.status IN ('active', 'probation')
-         AND e.joining_date >= DATE_SUB(CURDATE(), INTERVAL 7 DAY)
-         AND e.joining_date <= CURDATE()
+         AND e.joining_date >= DATE_SUB(DATE(CONVERT_TZ(UTC_TIMESTAMP(), '+00:00', '+05:30')), INTERVAL 7 DAY)
+         AND e.joining_date <= DATE(CONVERT_TZ(UTC_TIMESTAMP(), '+00:00', '+05:30'))
        ORDER BY e.joining_date DESC`,
       [organizationId]
     );
@@ -646,8 +646,8 @@ class InsightDetectionService {
     const [rows] = await db.query(
       `SELECT d.id AS department_id, d.name AS department_name,
               COUNT(CASE WHEN e.status IN ('active', 'probation') THEN 1 END) AS active_count,
-              COUNT(CASE WHEN e.joining_date >= DATE_SUB(CURDATE(), INTERVAL 30 DAY) THEN 1 END) AS recent_joins,
-              COUNT(CASE WHEN e.status IN ('terminated', 'resigned') AND e.updated_at >= DATE_SUB(CURDATE(), INTERVAL 30 DAY) THEN 1 END) AS recent_exits
+              COUNT(CASE WHEN e.joining_date >= DATE_SUB(DATE(CONVERT_TZ(UTC_TIMESTAMP(), '+00:00', '+05:30')), INTERVAL 30 DAY) THEN 1 END) AS recent_joins,
+              COUNT(CASE WHEN e.status IN ('terminated', 'resigned') AND e.updated_at >= DATE_SUB(UTC_TIMESTAMP(), INTERVAL 30 DAY) THEN 1 END) AS recent_exits
        FROM departments d
        LEFT JOIN employees e ON d.id = e.department_id AND e.organization_id = d.organization_id
        WHERE d.organization_id = ? AND d.deleted_at IS NULL

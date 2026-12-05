@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { LogOut, Search, Plus, X, CheckCircle, Clock, ArrowLeft } from 'lucide-react';
 import { fetchLifecycleContext } from './lifecycleHelper';
 import EmployeePicker from '../../components/common/EmployeePicker';
+import { sendNotification } from '../../services/notificationApi';
 
 const INITIAL_SEPARATION_DATA = [];
 
@@ -108,6 +109,7 @@ export default function Separation() {
 
     const newRecord = {
       id: empCode,
+      rawId: emp?.id,
       name: empName,
       department: emp?.department || formData.department || 'Operations',
       type: formData.type,
@@ -118,12 +120,36 @@ export default function Separation() {
       status: formData.type === 'Resignation' ? 'Pending Approval' : 'In Process'
     };
 
+    if (emp?.id) {
+      sendNotification({
+        employee_id: emp.id,
+        title: `Separation Notice: ${formData.type} ⏱️`,
+        message: `Notice period: ${formData.noticePeriod} days. Last Working Day: ${formData.lastWorkingDay}. Status: In Process.`,
+        type: 'separation',
+        action_url: '/app/employee/profile'
+      });
+    }
+
     setTableData(prev => [newRecord, ...prev]);
     setShowModal(false);
-    showAlert(`Success: Separation initiated for ${empName}!`);
+    showAlert(`Success: Separation initiated & employee notified!`);
   };
 
   const handleSeparationAction = (empId, newStatus) => {
+    const targetItem = tableData.find(item => item.id === empId);
+    const targetEmp = employees.find(e => e.employee_code === empId || e.id?.toString() === empId?.toString() || e.name === empId);
+    const dbEmpId = targetItem?.rawId || targetEmp?.id;
+
+    if (dbEmpId) {
+      sendNotification({
+        employee_id: dbEmpId,
+        title: `Separation Status: ${newStatus} ⏱️`,
+        message: `Your separation request status has been updated to "${newStatus}".`,
+        type: 'separation',
+        action_url: '/app/employee/profile'
+      });
+    }
+
     setTableData(prev => prev.map(item => {
       if (item.id === empId) {
         return { ...item, status: newStatus };
@@ -135,12 +161,26 @@ export default function Separation() {
       setSelectedEmp(prev => ({ ...prev, status: newStatus }));
     }
 
-    showAlert(`Separation status updated to "${newStatus}"!`);
+    showAlert(`Separation status updated to "${newStatus}" & employee notified!`);
   };
 
   const handleUpdateLWD = (empId) => {
     const nextDate = prompt('Enter updated Last Working Day (YYYY-MM-DD):', selectedEmp?.lastWorkingDay || '2025-10-15');
     if (!nextDate) return;
+
+    const targetItem = tableData.find(item => item.id === empId);
+    const targetEmp = employees.find(e => e.employee_code === empId || e.id?.toString() === empId?.toString() || e.name === empId);
+    const dbEmpId = targetItem?.rawId || targetEmp?.id;
+
+    if (dbEmpId) {
+      sendNotification({
+        employee_id: dbEmpId,
+        title: `Last Working Day Updated 📅`,
+        message: `Your confirmed Last Working Day has been updated to ${nextDate} by HR Administration.`,
+        type: 'separation',
+        action_url: '/app/employee/profile'
+      });
+    }
 
     setTableData(prev => prev.map(item => {
       if (item.id === empId) {
@@ -153,7 +193,7 @@ export default function Separation() {
       setSelectedEmp(prev => ({ ...prev, lastWorkingDay: nextDate }));
     }
 
-    showAlert(`Last working day updated to ${nextDate}!`);
+    showAlert(`Last working day updated to ${nextDate} & employee notified!`);
   };
 
   const showAlert = (msg) => {

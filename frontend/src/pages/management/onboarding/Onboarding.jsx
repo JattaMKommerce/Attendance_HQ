@@ -1,13 +1,16 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { 
   ArrowLeft, Plus, Trash2, Mail, ExternalLink, 
-  CheckCircle, AlertCircle, Users, Check, X, ShieldCheck, Laptop
+  CheckCircle, AlertCircle, Users, Check, X, ShieldCheck, Laptop,
+  Search, Filter, Clock, ChevronUp, ChevronDown
 } from 'lucide-react';
 import { getEmployees, deleteEmployee, resendInvitation, createEmployee } from '../../../services/employeeApi';
+import { sendNotification } from '../../../services/notificationApi';
 import '../recruitment/Recruitment.css'; // Reusing mgmt-page styles
 import './Onboarding.css';
 
+import ExportMenu from '../../../components/common/ExportMenu';
 const HR_TASKS = [
   'Send Welcome Email & Credentials',
   'Collect PAN & Aadhaar / Identity Documents',
@@ -20,6 +23,15 @@ const IT_TASKS = [
   'Assign Laptop / Hardware Equipment',
   'Configure HRMS & Team Workspace Access',
   'Setup Corporate Security Credentials & 2FA'
+];
+
+const VERIFICATION_DOCUMENTS = [
+  { id: 'id_proof', label: 'ID Proof (PAN & Aadhaar / Passport)' },
+  { id: 'address_proof', label: 'Current Address Proof (Utility / Rent Agreement)' },
+  { id: 'education_cert', label: 'Educational Degree & Marksheets' },
+  { id: 'previous_relieving', label: 'Previous Relieving Letter & Payslips' },
+  { id: 'offer_acceptance', label: 'Signed Offer Letter & Agreement' },
+  { id: 'it_asset_allocation', label: 'IT Asset Allocation & Hardware Sign-off' }
 ];
 
 export default function Onboarding() {
@@ -36,15 +48,33 @@ export default function Onboarding() {
   const [resendingId, setResendingId] = useState(null);
   const [actionAlert, setActionAlert] = useState(null);
 
-  // New hire form state
+  // New hire form state with 2 emergency contacts and shift timings
   const [formData, setFormData] = useState({
     first_name: '',
     last_name: '',
     email: '',
+    phone: '',
     designation_name: '',
     department_name: '',
-    joining_date: new Date().toISOString().split('T')[0]
+    joining_date: new Date().toISOString().split('T')[0],
+    emergency_contact_name: '',
+    emergency_contact_phone: '',
+    emergency_contact_relationship: 'Parent',
+    emergency_contact_2_name: '',
+    emergency_contact_2_phone: '',
+    emergency_contact_2_relationship: 'Spouse',
+    shift_name: 'General Day Shift',
+    shift_start_time: '09:30:00',
+    shift_end_time: '18:30:00'
   });
+
+  // Table & list filter/sort controls
+  const [searchQuery, setSearchQuery] = useState('');
+  const [statusFilter, setStatusFilter] = useState('ALL'); // ALL | COMPLETED | IN_PROGRESS | PENDING
+  const [dateFrom, setDateFrom] = useState('');
+  const [dateTo, setDateTo] = useState('');
+  const [sortField, setSortField] = useState('name');
+  const [sortOrder, setSortOrder] = useState('asc'); // asc | desc
 
   const loadHires = async () => {
     try {
@@ -56,9 +86,12 @@ export default function Onboarding() {
       const mapped = emps.map(emp => {
         // Read persisted task state from localStorage if available
         let savedTasks = null;
+        let savedDocVerif = {};
         try {
           const raw = localStorage.getItem(`jmk_onboarding_tasks_${emp.id}`);
           if (raw) savedTasks = JSON.parse(raw);
+          const rawDoc = localStorage.getItem(`jmk_onboarding_doc_verif_${emp.id}`);
+          if (rawDoc) savedDocVerif = JSON.parse(rawDoc);
         } catch {
           // ignore parsing error
         }
@@ -79,10 +112,22 @@ export default function Onboarding() {
           role: emp.designation_name || 'Team Member',
           department: emp.department_name || 'General',
           email: emp.email,
+          phone: emp.phone || '',
+          joining_date: emp.joining_date,
           status: emp.status || 'active',
           user_status: emp.user_status,
           start_date: startDateFormatted,
-          tasks: savedTasks || defaultTasks
+          emergency_contact_name: emp.emergency_contact_name,
+          emergency_contact_phone: emp.emergency_contact_phone,
+          emergency_contact_relationship: emp.emergency_contact_relationship,
+          emergency_contact_2_name: emp.emergency_contact_2_name,
+          emergency_contact_2_phone: emp.emergency_contact_2_phone,
+          emergency_contact_2_relationship: emp.emergency_contact_2_relationship,
+          shift_name: emp.shift_name,
+          shift_start_time: emp.shift_start_time,
+          shift_end_time: emp.shift_end_time,
+          tasks: savedTasks || defaultTasks,
+          docVerif: savedDocVerif
         };
       });
 
@@ -118,14 +163,63 @@ export default function Onboarding() {
       console.warn('Could not persist task state', e);
     }
 
+    if (newTasks[category][index]) {
+      const taskLabel = category === 'hr' ? HR_TASKS[index] : IT_TASKS[index];
+      const progress = calculateProgress({ ...activeHire, tasks: newTasks });
+      sendNotification({
+        employee_id: activeHire.id,
+        title: `Onboarding Milestone Verified ✅`,
+        message: `Task completed: "${taskLabel}". Your onboarding progress is now ${progress}%.`,
+        type: 'onboarding_milestone',
+        action_url: '/app/employee/profile'
+      });
+    }
+
     setHires(prev => prev.map(h => (h.id === activeHire.id ? { ...h, tasks: newTasks } : h)));
   };
 
   const calculateProgress = (hire) => {
     if (!hire?.tasks?.hr || !hire?.tasks?.it) return 0;
-    const total = hire.tasks.hr.length + hire.tasks.it.length;
-    const completed = hire.tasks.hr.filter(Boolean).length + hire.tasks.it.filter(Boolean).length;
+    const docVerif = hire.docVerif || {};
+    const totalDocs = VERIFICATION_DOCUMENTS.length;
+    const approvedDocs = VERIFICATION_DOCUMENTS.filter(d => docVerif[d.id] === 'approved').length;
+    const total = hire.tasks.hr.length + hire.tasks.it.length + totalDocs;
+    const completed = hire.tasks.hr.filter(Boolean).length + hire.tasks.it.filter(Boolean).length + approvedDocs;
     return Math.round((completed / total) * 100);
+  };
+
+  const setDocStatus = (docId, status) => {
+    if (!activeHire) return;
+    const currentDocVerif = activeHire.docVerif || {};
+    const newDocVerif = { ...currentDocVerif, [docId]: status };
+
+    try {
+      localStorage.setItem(`jmk_onboarding_doc_verif_${activeHire.id}`, JSON.stringify(newDocVerif));
+    } catch (e) {
+      console.warn('Could not persist doc verification state', e);
+    }
+
+    const docObj = VERIFICATION_DOCUMENTS.find(d => d.id === docId);
+    const docLabel = docObj ? docObj.label : docId;
+    if (status === 'approved') {
+      sendNotification({
+        employee_id: activeHire.id,
+        title: 'Document Approved ✅',
+        message: `Your submitted document "${docLabel}" was verified and approved by HR.`,
+        type: 'doc_approved',
+        action_url: '/app/employee/profile'
+      });
+    } else if (status === 'revision_requested') {
+      sendNotification({
+        employee_id: activeHire.id,
+        title: 'Document Revision Requested ⚠️',
+        message: `HR requested a revision for "${docLabel}". Please upload a clearer copy.`,
+        type: 'doc_revision',
+        action_url: '/app/employee/profile'
+      });
+    }
+
+    setHires(prev => prev.map(h => (h.id === activeHire.id ? { ...h, docVerif: newDocVerif } : h)));
   };
 
   // Delete onboarded employee
@@ -214,6 +308,19 @@ export default function Onboarding() {
       return;
     }
 
+    if (formData.phone && !/^\d{10}$/.test(formData.phone.trim())) {
+      alert('Mobile Number must be exactly 10 digits.');
+      return;
+    }
+    if (formData.emergency_contact_phone && !/^\d{10}$/.test(formData.emergency_contact_phone.trim())) {
+      alert('Emergency Contact 1 phone must be exactly 10 digits.');
+      return;
+    }
+    if (formData.emergency_contact_2_phone && !/^\d{10}$/.test(formData.emergency_contact_2_phone.trim())) {
+      alert('Emergency Contact 2 phone must be exactly 10 digits.');
+      return;
+    }
+
     setSubmitting(true);
     setActionAlert(null);
     try {
@@ -221,9 +328,19 @@ export default function Onboarding() {
         first_name: formData.first_name.trim(),
         last_name: formData.last_name.trim(),
         email: formData.email.trim(),
+        phone: formData.phone.trim() || undefined,
         designation_name: formData.designation_name.trim() || undefined,
         department_name: formData.department_name.trim() || undefined,
         joining_date: formData.joining_date,
+        emergency_contact_name: formData.emergency_contact_name.trim() || undefined,
+        emergency_contact_phone: formData.emergency_contact_phone.trim() || undefined,
+        emergency_contact_relationship: formData.emergency_contact_relationship || undefined,
+        emergency_contact_2_name: formData.emergency_contact_2_name.trim() || undefined,
+        emergency_contact_2_phone: formData.emergency_contact_2_phone.trim() || undefined,
+        emergency_contact_2_relationship: formData.emergency_contact_2_relationship || undefined,
+        shift_name: formData.shift_name || 'General Day Shift',
+        shift_start_time: formData.shift_start_time || '09:30:00',
+        shift_end_time: formData.shift_end_time || '18:30:00',
         status: 'active',
         terms_accepted: true
       });
@@ -234,9 +351,19 @@ export default function Onboarding() {
           first_name: '',
           last_name: '',
           email: '',
+          phone: '',
           designation_name: '',
           department_name: '',
-          joining_date: new Date().toISOString().split('T')[0]
+          joining_date: new Date().toISOString().split('T')[0],
+          emergency_contact_name: '',
+          emergency_contact_phone: '',
+          emergency_contact_relationship: 'Parent',
+          emergency_contact_2_name: '',
+          emergency_contact_2_phone: '',
+          emergency_contact_2_relationship: 'Spouse',
+          shift_name: 'General Day Shift',
+          shift_start_time: '09:30:00',
+          shift_end_time: '18:30:00'
         });
         setActionAlert({
           type: 'success',
@@ -253,6 +380,63 @@ export default function Onboarding() {
       setSubmitting(false);
     }
   };
+
+  // CSV Export
+  const exportColumns = [
+    { key: 'employee_code', label: 'Employee Code' },
+    { key: 'name', label: 'Full Name' },
+    { key: 'email', label: 'Email' },
+    { key: 'role', label: 'Role' },
+    { key: 'department', label: 'Department' },
+    { key: 'start_date', label: 'Joining Date', format: (v) => (v ? String(v).slice(0, 10) : '') },
+    { key: 'progress', label: 'Progress %', value: (h) => calculateProgress(h) },
+    { key: 'status', label: 'Status' },
+    { key: 'emergency_contact_name', label: 'Contact 1 Name' },
+    { key: 'emergency_contact_phone', label: 'Contact 1 Phone' },
+    { key: 'shift', label: 'Shift', value: (h) => `${h.shift_name || 'General Day Shift'} (${h.shift_start_time || '09:30'} - ${h.shift_end_time || '18:30'})` }
+  ];
+
+
+  // Filtered & sorted hire list
+  const filteredHires = useMemo(() => {
+    let list = [...hires];
+    if (searchQuery.trim()) {
+      const q = searchQuery.toLowerCase();
+      list = list.filter(h => 
+        h.name?.toLowerCase().includes(q) ||
+        h.email?.toLowerCase().includes(q) ||
+        h.employee_code?.toLowerCase().includes(q) ||
+        h.role?.toLowerCase().includes(q)
+      );
+    }
+    if (statusFilter !== 'ALL') {
+      list = list.filter(h => {
+        const p = calculateProgress(h);
+        if (statusFilter === 'COMPLETED') return p === 100;
+        if (statusFilter === 'IN_PROGRESS') return p > 0 && p < 100;
+        if (statusFilter === 'PENDING') return p === 0;
+        return true;
+      });
+    }
+    if (dateFrom) {
+      list = list.filter(h => !h.joining_date || h.joining_date >= dateFrom);
+    }
+    if (dateTo) {
+      list = list.filter(h => !h.joining_date || h.joining_date <= dateTo);
+    }
+    list.sort((a, b) => {
+      let vA = a[sortField] || '';
+      let vB = b[sortField] || '';
+      if (sortField === 'progress') {
+        vA = calculateProgress(a);
+        vB = calculateProgress(b);
+      }
+      if (vA < vB) return sortOrder === 'asc' ? -1 : 1;
+      if (vA > vB) return sortOrder === 'asc' ? 1 : -1;
+      return 0;
+    });
+    return list;
+  }, [hires, searchQuery, statusFilter, dateFrom, dateTo, sortField, sortOrder]);
 
   return (
     <div className="mgmt-page">
@@ -288,6 +472,12 @@ export default function Onboarding() {
         </div>
 
         <div style={{ display: 'flex', gap: '10px' }}>
+          <ExportMenu
+            title="Onboarding"
+            fileName={`onboarding_employees_${new Date().toISOString().slice(0, 10)}`}
+            columns={exportColumns}
+            rows={filteredHires}
+          />
           <button 
             type="button"
             className="btn btn-primary"
@@ -295,6 +485,150 @@ export default function Onboarding() {
             style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
           >
             <Plus size={16} /> New Onboarding
+          </button>
+        </div>
+      </div>
+
+      {/* ── Onboarding Pipeline Summary Counters ── */}
+      <div style={{
+        display: 'grid',
+        gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))',
+        gap: '14px',
+        marginBottom: '20px'
+      }}>
+        {/* Total Onboarded Counter */}
+        <div style={{ background: '#ffffff', borderRadius: '12px', padding: '16px', border: '1px solid #e2e8f0', boxShadow: '0 1px 3px rgba(0,0,0,0.04)', display: 'flex', alignItems: 'center', gap: '14px' }}>
+          <div style={{ width: '42px', height: '42px', borderRadius: '10px', background: '#eff6ff', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#2563eb' }}>
+            <Users size={22} />
+          </div>
+          <div>
+            <div style={{ fontSize: '11px', color: '#64748b', fontWeight: 600, textTransform: 'uppercase' }}>Total Onboarded</div>
+            <div style={{ fontSize: '20px', fontWeight: 800, color: '#0f172a' }}>{hires.length} Employees</div>
+            <div style={{ fontSize: '11px', color: '#64748b' }}>Active pipeline & roster</div>
+          </div>
+        </div>
+
+        {/* Completed / Verified Counter */}
+        <div style={{ background: '#ffffff', borderRadius: '12px', padding: '16px', border: '1px solid #e2e8f0', boxShadow: '0 1px 3px rgba(0,0,0,0.04)', display: 'flex', alignItems: 'center', gap: '14px' }}>
+          <div style={{ width: '42px', height: '42px', borderRadius: '10px', background: '#f0fdf4', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#16a34a' }}>
+            <CheckCircle size={22} />
+          </div>
+          <div>
+            <div style={{ fontSize: '11px', color: '#64748b', fontWeight: 600, textTransform: 'uppercase' }}>100% Verified</div>
+            <div style={{ fontSize: '20px', fontWeight: 800, color: '#16a34a' }}>
+              {hires.filter(h => calculateProgress(h) === 100).length} Completed
+            </div>
+            <div style={{ fontSize: '11px', color: '#16a34a' }}>All HR & IT tasks cleared</div>
+          </div>
+        </div>
+
+        {/* In-Progress Counter */}
+        <div style={{ background: '#ffffff', borderRadius: '12px', padding: '16px', border: '1px solid #e2e8f0', boxShadow: '0 1px 3px rgba(0,0,0,0.04)', display: 'flex', alignItems: 'center', gap: '14px' }}>
+          <div style={{ width: '42px', height: '42px', borderRadius: '10px', background: '#fffbeb', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#d97706' }}>
+            <ShieldCheck size={22} />
+          </div>
+          <div>
+            <div style={{ fontSize: '11px', color: '#64748b', fontWeight: 600, textTransform: 'uppercase' }}>In Progress</div>
+            <div style={{ fontSize: '20px', fontWeight: 800, color: '#d97706' }}>
+              {hires.filter(h => calculateProgress(h) > 0 && calculateProgress(h) < 100).length} Ongoing
+            </div>
+            <div style={{ fontSize: '11px', color: '#d97706' }}>Pending docs / provisioning</div>
+          </div>
+        </div>
+
+        {/* Pending Verification Counter */}
+        <div style={{ background: '#ffffff', borderRadius: '12px', padding: '16px', border: '1px solid #e2e8f0', boxShadow: '0 1px 3px rgba(0,0,0,0.04)', display: 'flex', alignItems: 'center', gap: '14px' }}>
+          <div style={{ width: '42px', height: '42px', borderRadius: '10px', background: '#fef2f2', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#ef4444' }}>
+            <AlertCircle size={22} />
+          </div>
+          <div>
+            <div style={{ fontSize: '11px', color: '#64748b', fontWeight: 600, textTransform: 'uppercase' }}>New / Pending</div>
+            <div style={{ fontSize: '20px', fontWeight: 800, color: '#ef4444' }}>
+              {hires.filter(h => calculateProgress(h) === 0).length} Pending
+            </div>
+            <div style={{ fontSize: '11px', color: '#ef4444' }}>Checklist uninitiated</div>
+          </div>
+        </div>
+      </div>
+
+      {/* ── Filters & Search Toolbar ── */}
+      <div style={{
+        background: '#ffffff',
+        padding: '12px 16px',
+        borderRadius: '10px',
+        border: '1px solid #e2e8f0',
+        marginBottom: '16px',
+        display: 'flex',
+        flexWrap: 'wrap',
+        gap: '12px',
+        alignItems: 'center'
+      }}>
+        {/* Search */}
+        <div style={{ position: 'relative', flex: '1 1 200px' }}>
+          <Search size={15} style={{ position: 'absolute', left: '10px', top: '50%', transform: 'translateY(-50%)', color: '#94a3b8' }} />
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Search by employee, email, code or role..."
+            style={{ width: '100%', padding: '7px 10px 7px 32px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '13px', boxSizing: 'border-box' }}
+          />
+        </div>
+
+        {/* Status Filter */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+          <Filter size={14} color="#64748b" />
+          <select
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value)}
+            style={{ padding: '7px 10px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '13px', background: '#fff' }}
+          >
+            <option value="ALL">All Statuses</option>
+            <option value="COMPLETED">100% Completed</option>
+            <option value="IN_PROGRESS">In Progress</option>
+            <option value="PENDING">Pending (0%)</option>
+          </select>
+        </div>
+
+        {/* Date Range */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '12px', color: '#64748b' }}>
+          <span>Joining:</span>
+          <input
+            type="date"
+            value={dateFrom}
+            onChange={(e) => setDateFrom(e.target.value)}
+            style={{ padding: '6px 8px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '12px' }}
+            title="From Joining Date"
+          />
+          <span>to</span>
+          <input
+            type="date"
+            value={dateTo}
+            onChange={(e) => setDateTo(e.target.value)}
+            style={{ padding: '6px 8px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '12px' }}
+            title="To Joining Date"
+          />
+        </div>
+
+        {/* Sort Controls */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+          <select
+            value={sortField}
+            onChange={(e) => setSortField(e.target.value)}
+            style={{ padding: '7px 10px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '13px', background: '#fff' }}
+          >
+            <option value="name">Sort by Name</option>
+            <option value="progress">Sort by Progress</option>
+            <option value="joining_date">Sort by Joining Date</option>
+            <option value="role">Sort by Designation</option>
+          </select>
+          <button
+            type="button"
+            onClick={() => setSortOrder(o => o === 'asc' ? 'desc' : 'asc')}
+            title={`Toggle order: current ${sortOrder}`}
+            style={{ padding: '7px 10px', borderRadius: '6px', border: '1px solid #cbd5e1', background: '#fff', cursor: 'pointer', display: 'flex', alignItems: 'center' }}
+          >
+            {sortOrder === 'asc' ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
           </button>
         </div>
       </div>
@@ -384,7 +718,7 @@ export default function Onboarding() {
           <div className="hire-list">
             <div style={{ padding: '12px 16px', background: '#f8fafc', borderBottom: '1px solid #e2e8f0', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <span style={{ fontSize: '12px', fontWeight: 700, color: '#475569', textTransform: 'uppercase', letterSpacing: '0.5px' }}>
-                Onboardees ({hires.length})
+                Onboardees ({filteredHires.length} of {hires.length})
               </span>
               <button
                 type="button"
@@ -394,7 +728,11 @@ export default function Onboarding() {
                 <Plus size={13} /> Add
               </button>
             </div>
-            {hires.map(hire => {
+            {filteredHires.length === 0 ? (
+              <div style={{ padding: '24px 16px', textAlign: 'center', color: '#94a3b8', fontSize: '13px' }}>
+                No employees match your search/filter criteria.
+              </div>
+            ) : filteredHires.map(hire => {
               const progress = calculateProgress(hire);
               const isActive = activeId === hire.id;
               return (
@@ -567,6 +905,92 @@ export default function Onboarding() {
                 ))}
               </div>
 
+              {/* Task Group 3: Document Upload & HR Verification Checklist */}
+              <div className="task-group" style={{ marginTop: '24px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '12px' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                    <ShieldCheck size={16} color="#7c3aed" />
+                    <h3 style={{ margin: 0, fontSize: '14px', fontWeight: 700, color: '#334155' }}>
+                      Document Upload & HR Verification Checklist
+                    </h3>
+                  </div>
+                  <span style={{ fontSize: '12px', color: '#64748b' }}>HR Review & Approval</span>
+                </div>
+
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                  {VERIFICATION_DOCUMENTS.map((doc) => {
+                    const status = activeHire.docVerif?.[doc.id] || 'pending';
+                    const isApproved = status === 'approved';
+                    const isRevision = status === 'revision_requested';
+
+                    return (
+                      <div 
+                        key={doc.id} 
+                        style={{ 
+                          display: 'flex', 
+                          alignItems: 'center', 
+                          justifyContent: 'space-between', 
+                          padding: '10px 14px', 
+                          borderRadius: '8px', 
+                          border: isApproved ? '1px solid #bbf7d0' : isRevision ? '1px solid #fecdd3' : '1px solid #e2e8f0',
+                          backgroundColor: isApproved ? '#f0fdf4' : isRevision ? '#fff1f2' : '#f8fafc',
+                          transition: 'all 0.2s'
+                        }}
+                      >
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                          <span style={{ fontSize: '16px' }}>
+                            {isApproved ? '✅' : isRevision ? '⚠️' : '📄'}
+                          </span>
+                          <div>
+                            <div style={{ fontSize: '13px', fontWeight: 600, color: '#1e293b' }}>
+                              {doc.label}
+                            </div>
+                            <div style={{ fontSize: '11px', color: isApproved ? '#16a34a' : isRevision ? '#e11d48' : '#64748b' }}>
+                              {isApproved ? 'Verified & Approved' : isRevision ? 'Revision Requested from Employee' : 'Pending Review'}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                          <button
+                            type="button"
+                            onClick={() => setDocStatus(doc.id, 'approved')}
+                            style={{
+                              padding: '5px 10px',
+                              borderRadius: '6px',
+                              border: 'none',
+                              fontSize: '11.5px',
+                              fontWeight: 600,
+                              cursor: 'pointer',
+                              backgroundColor: isApproved ? '#16a34a' : '#e2e8f0',
+                              color: isApproved ? '#ffffff' : '#334155'
+                            }}
+                          >
+                            {isApproved ? '✓ Approved' : 'Approve'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setDocStatus(doc.id, 'revision_requested')}
+                            style={{
+                              padding: '5px 10px',
+                              borderRadius: '6px',
+                              border: 'none',
+                              fontSize: '11.5px',
+                              fontWeight: 600,
+                              cursor: 'pointer',
+                              backgroundColor: isRevision ? '#e11d48' : '#f1f5f9',
+                              color: isRevision ? '#ffffff' : '#64748b'
+                            }}
+                          >
+                            {isRevision ? 'Revision Pending' : 'Request Revision'}
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
             </div>
           ) : (
             <div style={{ padding: '40px', textAlign: 'center', background: '#fff', borderRadius: '8px' }}>
@@ -624,7 +1048,7 @@ export default function Onboarding() {
             </div>
 
             {/* Modal Form */}
-            <form onSubmit={handleQuickOnboard} style={{ padding: '20px' }}>
+            <form onSubmit={handleQuickOnboard} style={{ padding: '20px', maxHeight: '75vh', overflowY: 'auto' }}>
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px', marginBottom: '14px' }}>
                 <div>
                   <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, marginBottom: '4px', color: '#334155' }}>
@@ -653,18 +1077,33 @@ export default function Onboarding() {
                 </div>
               </div>
 
-              <div style={{ marginBottom: '14px' }}>
-                <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, marginBottom: '4px', color: '#334155' }}>
-                  Official Email Address *
-                </label>
-                <input
-                  type="email"
-                  required
-                  value={formData.email}
-                  onChange={(e) => setFormData({ ...formData, email: e.target.value })}
-                  placeholder="employee@jattamkommerce.com"
-                  style={{ width: '100%', padding: '8px 10px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '13px', boxSizing: 'border-box' }}
-                />
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px', marginBottom: '14px' }}>
+                <div>
+                  <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, marginBottom: '4px', color: '#334155' }}>
+                    Official Email Address *
+                  </label>
+                  <input
+                    type="email"
+                    required
+                    value={formData.email}
+                    onChange={(e) => setFormData({ ...formData, email: e.target.value })}
+                    placeholder="employee@jattamkommerce.com"
+                    style={{ width: '100%', padding: '8px 10px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '13px', boxSizing: 'border-box' }}
+                  />
+                </div>
+                <div>
+                  <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, marginBottom: '4px', color: '#334155' }}>
+                    Mobile Number (10 digits)
+                  </label>
+                  <input
+                    type="tel"
+                    maxLength={10}
+                    value={formData.phone}
+                    onChange={(e) => setFormData({ ...formData, phone: e.target.value })}
+                    placeholder="e.g. 9876543210"
+                    style={{ width: '100%', padding: '8px 10px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '13px', boxSizing: 'border-box' }}
+                  />
+                </div>
               </div>
 
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px', marginBottom: '14px' }}>
@@ -694,7 +1133,7 @@ export default function Onboarding() {
                 </div>
               </div>
 
-              <div style={{ marginBottom: '18px' }}>
+              <div style={{ marginBottom: '14px' }}>
                 <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, marginBottom: '4px', color: '#334155' }}>
                   Joining Date
                 </label>
@@ -704,6 +1143,133 @@ export default function Onboarding() {
                   onChange={(e) => setFormData({ ...formData, joining_date: e.target.value })}
                   style={{ width: '100%', padding: '8px 10px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '13px', boxSizing: 'border-box' }}
                 />
+              </div>
+
+              {/* ── Emergency Contact 1 ── */}
+              <div style={{ borderTop: '1px solid #e2e8f0', paddingTop: '12px', marginBottom: '14px' }}>
+                <div style={{ fontSize: '12px', fontWeight: 700, color: '#0f172a', marginBottom: '8px' }}>
+                  Emergency Contact 1
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '10px' }}>
+                  <div>
+                    <label style={{ display: 'block', fontSize: '11px', color: '#64748b', marginBottom: '3px' }}>Name</label>
+                    <input
+                      type="text"
+                      value={formData.emergency_contact_name}
+                      onChange={(e) => setFormData({ ...formData, emergency_contact_name: e.target.value })}
+                      placeholder="Full Name"
+                      style={{ width: '100%', padding: '6px 8px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '12px', boxSizing: 'border-box' }}
+                    />
+                  </div>
+                  <div>
+                    <label style={{ display: 'block', fontSize: '11px', color: '#64748b', marginBottom: '3px' }}>10-digit Phone</label>
+                    <input
+                      type="tel"
+                      maxLength={10}
+                      value={formData.emergency_contact_phone}
+                      onChange={(e) => setFormData({ ...formData, emergency_contact_phone: e.target.value })}
+                      placeholder="9876543210"
+                      style={{ width: '100%', padding: '6px 8px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '12px', boxSizing: 'border-box' }}
+                    />
+                  </div>
+                  <div>
+                    <label style={{ display: 'block', fontSize: '11px', color: '#64748b', marginBottom: '3px' }}>Relationship</label>
+                    <select
+                      value={formData.emergency_contact_relationship}
+                      onChange={(e) => setFormData({ ...formData, emergency_contact_relationship: e.target.value })}
+                      style={{ width: '100%', padding: '6px 8px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '12px', boxSizing: 'border-box' }}
+                    >
+                      <option value="Parent">Parent</option>
+                      <option value="Spouse">Spouse</option>
+                      <option value="Sibling">Sibling</option>
+                      <option value="Child">Child</option>
+                      <option value="Friend">Friend</option>
+                      <option value="Other">Other</option>
+                    </select>
+                  </div>
+                </div>
+              </div>
+
+              {/* ── Emergency Contact 2 ── */}
+              <div style={{ borderTop: '1px solid #e2e8f0', paddingTop: '12px', marginBottom: '14px' }}>
+                <div style={{ fontSize: '12px', fontWeight: 700, color: '#0f172a', marginBottom: '8px' }}>
+                  Emergency Contact 2
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '10px' }}>
+                  <div>
+                    <label style={{ display: 'block', fontSize: '11px', color: '#64748b', marginBottom: '3px' }}>Name</label>
+                    <input
+                      type="text"
+                      value={formData.emergency_contact_2_name}
+                      onChange={(e) => setFormData({ ...formData, emergency_contact_2_name: e.target.value })}
+                      placeholder="Full Name"
+                      style={{ width: '100%', padding: '6px 8px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '12px', boxSizing: 'border-box' }}
+                    />
+                  </div>
+                  <div>
+                    <label style={{ display: 'block', fontSize: '11px', color: '#64748b', marginBottom: '3px' }}>10-digit Phone</label>
+                    <input
+                      type="tel"
+                      maxLength={10}
+                      value={formData.emergency_contact_2_phone}
+                      onChange={(e) => setFormData({ ...formData, emergency_contact_2_phone: e.target.value })}
+                      placeholder="9876543210"
+                      style={{ width: '100%', padding: '6px 8px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '12px', boxSizing: 'border-box' }}
+                    />
+                  </div>
+                  <div>
+                    <label style={{ display: 'block', fontSize: '11px', color: '#64748b', marginBottom: '3px' }}>Relationship</label>
+                    <select
+                      value={formData.emergency_contact_2_relationship}
+                      onChange={(e) => setFormData({ ...formData, emergency_contact_2_relationship: e.target.value })}
+                      style={{ width: '100%', padding: '6px 8px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '12px', boxSizing: 'border-box' }}
+                    >
+                      <option value="Spouse">Spouse</option>
+                      <option value="Parent">Parent</option>
+                      <option value="Sibling">Sibling</option>
+                      <option value="Child">Child</option>
+                      <option value="Friend">Friend</option>
+                      <option value="Other">Other</option>
+                    </select>
+                  </div>
+                </div>
+              </div>
+
+              {/* ── Shift Timings Configuration ── */}
+              <div style={{ borderTop: '1px solid #e2e8f0', paddingTop: '12px', marginBottom: '18px' }}>
+                <div style={{ fontSize: '12px', fontWeight: 700, color: '#0f172a', marginBottom: '8px' }}>
+                  Shift Timing Configuration
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '10px' }}>
+                  <div>
+                    <label style={{ display: 'block', fontSize: '11px', color: '#64748b', marginBottom: '3px' }}>Shift Name</label>
+                    <input
+                      type="text"
+                      value={formData.shift_name}
+                      onChange={(e) => setFormData({ ...formData, shift_name: e.target.value })}
+                      placeholder="General Day Shift"
+                      style={{ width: '100%', padding: '6px 8px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '12px', boxSizing: 'border-box' }}
+                    />
+                  </div>
+                  <div>
+                    <label style={{ display: 'block', fontSize: '11px', color: '#64748b', marginBottom: '3px' }}>Start Time</label>
+                    <input
+                      type="time"
+                      value={formData.shift_start_time}
+                      onChange={(e) => setFormData({ ...formData, shift_start_time: e.target.value })}
+                      style={{ width: '100%', padding: '6px 8px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '12px', boxSizing: 'border-box' }}
+                    />
+                  </div>
+                  <div>
+                    <label style={{ display: 'block', fontSize: '11px', color: '#64748b', marginBottom: '3px' }}>End Time</label>
+                    <input
+                      type="time"
+                      value={formData.shift_end_time}
+                      onChange={(e) => setFormData({ ...formData, shift_end_time: e.target.value })}
+                      style={{ width: '100%', padding: '6px 8px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '12px', boxSizing: 'border-box' }}
+                    />
+                  </div>
+                </div>
               </div>
 
               {/* Modal Actions */}

@@ -7,8 +7,8 @@ android {
         applicationId "com.jattamkommerce.hrms"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 1
-        versionName "1.0"
+        versionCode 4
+        versionName "1.1.0"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -16,12 +16,16 @@ android {
             ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    // Release signing: the password comes from JMK_KEYSTORE_PASSWORD or the git-ignored keystores/.pass,
+    // never from this file. The keystore itself is git-ignored too; keep a safe backup of both.
+    def keystorePassFile = rootProject.file("keystores/.pass")
+    def keystorePass = System.getenv("JMK_KEYSTORE_PASSWORD") ?: (keystorePassFile.exists() ? keystorePassFile.text.trim() : "")
     signingConfigs {
         release {
             storeFile file("../keystores/jmk-release.keystore")
-            storePassword "b3e42a622e31307dcb98c7a5106f1d89"
+            storePassword keystorePass
             keyAlias "jmk_release_key"
-            keyPassword "b3e42a622e31307dcb98c7a5106f1d89"
+            keyPassword keystorePass
         }
     }
     buildTypes {

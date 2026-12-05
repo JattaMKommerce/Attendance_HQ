@@ -1,4 +1,71 @@
 const db = require('../config/db');
+const { istDateOf } = require('../utils/istTime');
+
+const workingDaysBetween = (startDate, endDate) => {
+  let count = 0;
+  const cur = new Date(`${startDate}T00:00:00`);
+  const end = new Date(`${endDate}T00:00:00`);
+  while (cur <= end) {
+    const d = cur.getDay();
+    if (d !== 0 && d !== 6) count++;
+    cur.setDate(cur.getDate() + 1);
+  }
+  return count || 1;
+};
+
+/**
+ * File a leave request for an employee (employee portal, mobile app and Stella all use this):
+ * validates dates and overlaps, stores it, tells HR/admins and writes the activity log.
+ * Throws an error with status 400 and a plain message when the request is not valid.
+ */
+exports.submitLeaveRequest = async ({ organizationId, employeeId, userId, actorName, leaveTypeId, startDate, endDate, totalDays, durationType, reason, attachmentUrl = null, via = 'portal' }) => {
+  const bad = (message) => Object.assign(new Error(message), { status: 400 });
+  if (!employeeId) throw bad('Employee profile not linked');
+  if (!leaveTypeId || !startDate || !endDate || !reason) throw bad('Leave type, dates and reason are required');
+  if (new Date(endDate) < new Date(startDate)) throw bad('End date cannot be earlier than start date');
+
+  const [[type]] = await db.query('SELECT id, name FROM leave_types WHERE id = ? AND organization_id = ?', [leaveTypeId, organizationId]);
+  if (!type) throw bad('That leave type does not exist');
+
+  const [overlaps] = await db.query(
+    `SELECT id FROM leave_requests WHERE employee_id = ? AND status IN ('pending', 'approved') AND start_date <= ? AND end_date >= ? LIMIT 1`,
+    [employeeId, endDate, startDate]
+  );
+  if (overlaps.length) throw bad('You already have a pending or approved leave request for these dates');
+
+  let days = parseFloat(totalDays);
+  if (!days || Number.isNaN(days)) days = durationType && durationType !== 'full_day' ? 0.5 : workingDaysBetween(startDate, endDate);
+
+  const [result] = await db.query(
+    `INSERT INTO leave_requests (organization_id, employee_id, leave_type_id, start_date, end_date, total_days, reason, attachment_url, status)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending')`,
+    [organizationId, employeeId, leaveTypeId, startDate, endDate, days, reason, attachmentUrl]
+  );
+
+  const [[emp]] = await db.query('SELECT first_name, last_name, employee_code FROM employees WHERE id = ?', [employeeId]);
+  const empName = `${emp?.first_name || 'Employee'} ${emp?.last_name || ''}`.trim();
+  try {
+    const notificationService = require('./notificationService');
+    await notificationService.notifyAdmins(organizationId, {
+      title: `Leave request: ${empName}`,
+      message: `${empName} (${emp?.employee_code || ''}) applied for ${days} day(s) ${type.name} (${startDate} to ${endDate}). Reason: "${reason}"`,
+      type: 'leave_request',
+      actionUrl: `/app/leave?tab=requests&requestId=${result.insertId}&employee=${encodeURIComponent(empName)}`
+    }, { excludeUserId: userId });
+  } catch (err) {
+    console.warn('[LeaveService] Could not notify admins of leave request:', err.message);
+  }
+  try {
+    await require('./activityLogService').logActivity({
+      organizationId, userId, actorId: userId, actorName: actorName || empName,
+      action: 'LEAVE_REQUEST_SUBMITTED', entityType: 'leave_request', entityId: result.insertId,
+      details: { total_days: days, start_date: startDate, end_date: endDate, reason, via }
+    });
+  } catch (err) {
+    console.warn('[LeaveService] Could not log leave activity:', err.message);
+  }
+  return { id: result.insertId, totalDays: days, leaveTypeName: type.name, startDate, endDate };
+};
 
 exports.getLeaveTypes = async (organizationId) => {
   const [types] = await db.query(`
@@ -20,9 +87,9 @@ exports.getLeaveRequests = async (organizationId, filters = {}) => {
     JOIN leave_types lt ON lr.leave_type_id = lt.id
     JOIN employees e ON lr.employee_id = e.id
     LEFT JOIN departments d ON e.department_id = d.id
-    WHERE lr.organization_id = ?
+    WHERE (lr.organization_id = ? OR ? IS NULL)
   `;
-  const params = [organizationId];
+  const params = [organizationId, organizationId];
 
   if (filters.status && filters.status !== 'all') {
     query += ' AND lr.status = ?';
@@ -101,6 +168,35 @@ exports.reviewLeaveRequest = async (requestId, organizationId, actionBy, action,
     }
 
     await connection.commit();
+
+    // Trigger notification to employee
+    try {
+      const notificationService = require('./notificationService');
+      const actionTitle = status === 'approved' ? 'Leave Request Approved ✅' : 'Leave Request Rejected ❌';
+      await notificationService.notifyEmployee(request.employee_id, {
+        title: actionTitle,
+        message: `Your leave request for ${request.total_days} day(s) starting ${new Date(request.start_date).toLocaleDateString()} was ${status}${comments ? `: "${comments}"` : '.'}`,
+        type: 'leave_status',
+        actionUrl: '/app/employee/leave'
+      });
+    } catch (notifErr) {
+      console.warn('Failed to notify employee of leave status:', notifErr.message);
+    }
+
+    try {
+      const activityLogService = require('./activityLogService');
+      await activityLogService.logActivity({
+        organizationId,
+        userId: request.employee_id,
+        actorId: actionBy,
+        action: status === 'approved' ? 'LEAVE_APPROVED' : 'LEAVE_REJECTED',
+        entityType: 'leave_request',
+        entityId: requestId,
+        details: { total_days: request.total_days, start_date: request.start_date, end_date: request.end_date, comments }
+      });
+    } catch (actErr) {
+      console.warn('Failed to log leave activity:', actErr.message);
+    }
   } catch (error) {
     await connection.rollback();
     throw error;
@@ -110,7 +206,7 @@ exports.reviewLeaveRequest = async (requestId, organizationId, actionBy, action,
 };
 
 exports.getDashboardMetrics = async (organizationId) => {
-  const today = new Date().toISOString().split('T')[0];
+  const today = istDateOf();
   const nextWeek = new Date();
   nextWeek.setDate(nextWeek.getDate() + 7);
   const nextWeekStr = nextWeek.toISOString().split('T')[0];
@@ -279,6 +375,22 @@ exports.adjustBalance = async (organizationId, employeeId, leaveTypeId, action, 
     // We would log the adjustment in an audit table ideally
     
     await connection.commit();
+
+    try {
+      const notificationService = require('./notificationService');
+      const [ltRows] = await db.query('SELECT name FROM leave_types WHERE id = ?', [leaveTypeId]);
+      const typeName = ltRows.length > 0 ? ltRows[0].name : 'Leave';
+      const actionText = action === 'credit' ? 'credited to' : 'debited from';
+
+      await notificationService.notifyEmployee(employeeId, {
+        title: 'Leave Balance Adjusted 🏖️',
+        message: `${amount} day(s) have been ${actionText} your ${typeName} balance by HR Administration.${reason ? ` Reason: ${reason}` : ''}`,
+        type: 'leave_balance_adjustment',
+        actionUrl: '/app/employee/leave'
+      });
+    } catch (notifErr) {
+      console.warn('[LeaveService] Failed to notify employee of leave adjustment:', notifErr.message);
+    }
   } catch (err) {
     await connection.rollback();
     throw err;

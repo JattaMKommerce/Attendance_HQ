@@ -28,6 +28,7 @@
  */
 
 const db = require('../../config/db');
+const { istDateOf } = require('../../utils/istTime');
 const { getProvider } = require('./aiProviderFactory');
 const { checkPermission, getAllowedIntents } = require('./aiPermissions');
 const { isToolRegistered, getToolContract } = require('./toolRegistry');
@@ -36,6 +37,7 @@ const { resolveDate } = require('./dateResolver');
 const { createPendingConfirmation, consumeConfirmation, cancelConfirmation } = require('./confirmationService');
 const { logAiAction } = require('./auditLogger');
 const conversationService = require('./conversationService');
+const briefingService = require('./briefingService');
 
 // Controlled Backend Tool Implementations
 const employeeTools = require('./tools/employeeTools');
@@ -48,52 +50,197 @@ const taskTools = require('./tools/taskTools');
 const onboardingTools = require('./tools/onboardingTools');
 const analyticsTools = require('./tools/analyticsTools');
 const insightTools = require('./tools/insightTools');
+const workplaceTools = require('./tools/workplaceTools');
 
 
 /**
- * Helper to extract onboarding slots from natural language text
+ * Helper to extract onboarding slots from natural language text (single employee)
  */
 function extractOnboardingSlots(text, currentSlots = {}) {
   const slots = { ...currentSlots };
+  if (!text || typeof text !== 'string') return slots;
 
-  // 1. Email: standard email regex
-  const emailMatch = text.match(/([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})/);
-  if (emailMatch) {
-    slots.email = emailMatch[1];
-  }
-
-  // 2. Department
-  const deptMatch = text.match(/(?:department(?:\s+is|\s*:)?|\bdept(?:\s+is|\s*:)?|\bin\b)\s+([A-Za-z0-9 &_-]+?)(?=(?:\s+and\s+|\s*,|\s+designation|\s+role|\s+joining|\s+email|$))/i);
-  if (deptMatch && !['next', 'this', 'the', 'a', 'an'].includes(deptMatch[1].trim().toLowerCase())) {
-    slots.department = deptMatch[1].trim();
-  } else if (!slots.department) {
-    const knownDepts = text.match(/\b(IT|Information Technology|Engineering|HR|Human Resources|Sales|Marketing|Finance|Operations|Legal|Support)\b/i);
-    if (knownDepts) {
-      slots.department = knownDepts[1];
+  try {
+    // 0. Name: Extract candidate employee name if not present
+    if (!slots.firstName && !slots.name) {
+      const nameMatch = text.match(/(?:onboard|add\s+employee|create\s+employee|name(?:\s+is|\s*:)?)\s+([A-Z][a-zA-Z]+(?:\s+[A-Z][a-zA-Z]+)?)(?=\s+as|\s+in|\s+with|\s+to|\s*,|\s+email|$)/i);
+      if (nameMatch && !['next', 'this', 'the', 'a', 'an', 'employee', 'user'].includes(nameMatch[1].trim().toLowerCase())) {
+        const parts = nameMatch[1].trim().split(/\s+/);
+        slots.firstName = parts[0];
+        if (parts.length > 1) {
+          slots.lastName = parts.slice(1).join(' ');
+        }
+      }
     }
-  }
 
-  // 3. Designation
-  const desigMatch = text.match(/(?:designation(?:\s+is|\s*:)?|\brole(?:\s+is|\s*:)?|\bas\b)\s+([A-Za-z0-9 &_-]+?)(?=(?:\s+and\s+|\s*,|\s+department|\s+dept|\s+in\b|\s+joining|\s+email|$))/i);
-  if (desigMatch && !['next', 'this', 'the', 'a', 'an', 'it', 'hr'].includes(desigMatch[1].trim().toLowerCase())) {
-    slots.designation = desigMatch[1].trim();
-  }
+    // 1. Email: standard email regex
+    const emailMatch = text.match(/([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})/);
+    if (emailMatch) {
+      slots.email = emailMatch[1];
+    }
 
-  // 4. Joining Date
-  const joinMatch = text.match(/(?:joining\s*date(?:\s+is|\s*:)?|starts?(?:\s+on)?|starting(?:\s+on)?)\s+([A-Za-z0-9 -]+?)(?=(?:\s+and\s+|\s*,|\s+email|$))/i);
-  if (joinMatch) {
-    const parsed = resolveDate(joinMatch[1].trim());
-    if (parsed && parsed.resolved && parsed.date) {
-      slots.joiningDate = parsed.date;
+    // 2. Department
+    const deptMatch = text.match(/(?:department(?:\s+is|\s*:)?|\bdept(?:\s+is|\s*:)?|\bin\b)\s+([A-Za-z0-9 &_-]+?)(?=(?:\s+and\s+|\s*,|\s+designation|\s+role|\s+joining|\s+email|\s+phone|$))/i);
+    if (deptMatch && !['next', 'this', 'the', 'a', 'an'].includes(deptMatch[1].trim().toLowerCase())) {
+      slots.department = deptMatch[1].trim();
+    } else if (!slots.department) {
+      const knownDepts = text.match(/\b(IT|Information Technology|Technology|Engineering|HR|Human Resources|Sales|Marketing|Finance|Operations|Legal|Support)\b/i);
+      if (knownDepts) {
+        slots.department = knownDepts[1];
+      }
     }
-  } else {
-    const parsedDate = resolveDate(text, { strict: true });
-    if (parsedDate && parsedDate.resolved && parsedDate.date && !slots.joiningDate) {
-      slots.joiningDate = parsedDate.date;
+
+    // 3. Designation
+    const desigMatch = text.match(/(?:designation(?:\s+is|\s*:)?|\brole(?:\s+is|\s*:)?|\bas\b)\s+([A-Za-z0-9 &_-]+?)(?=(?:\s+and\s+|\s*,|\s+department|\s+dept|\s+in\b|\s+joining|\s+email|\s+phone|$))/i);
+    if (desigMatch && !['next', 'this', 'the', 'a', 'an', 'it', 'hr'].includes(desigMatch[1].trim().toLowerCase())) {
+      slots.designation = desigMatch[1].trim();
     }
+
+    // 4. Joining Date
+    const joinMatch = text.match(/(?:joining\s*date(?:\s+is|\s*:)?|starts?(?:\s+on)?|starting(?:\s+on)?)\s+([A-Za-z0-9 -]+?)(?=(?:\s+and\s+|\s*,|\s+email|\s+phone|$))/i);
+    if (joinMatch) {
+      const parsed = resolveDate(joinMatch[1].trim());
+      if (parsed && parsed.resolved && parsed.date) {
+        slots.joiningDate = parsed.date;
+      }
+    } else {
+      const parsedDate = resolveDate(text, { strict: true });
+      if (parsedDate && parsedDate.resolved && parsedDate.date && !slots.joiningDate) {
+        slots.joiningDate = parsedDate.date;
+      }
+    }
+
+    // 5. Phone / Mobile Number
+    const phoneMatch = text.match(/(?:phone|mobile|contact(?:\s+number)?)(?:\s+is|\s*:)?\s*(\+?91[\-\s]?\d{10}|[6-9]\d{9})/i);
+    if (phoneMatch) {
+      slots.phone = phoneMatch[1].replace(/[\s\-]/g, '');
+    }
+
+    // 6. Emergency Contact Name & Phone & Relationship
+    const emgNameMatch = text.match(/(?:emergency\s*contact(?:\s*name)?(?:\s+is|\s*:)?)\s*([A-Za-z\s]+?)(?=(?:,|\s+phone|\s+number|\s+email|$))/i);
+    if (emgNameMatch && !['none', 'na', 'null'].includes(emgNameMatch[1].trim().toLowerCase())) {
+      slots.emergencyContactName = emgNameMatch[1].trim();
+    }
+    const emgPhoneMatch = text.match(/(?:emergency\s*(?:contact\s*)?(?:phone|number|mobile)(?:\s+is|\s*:)?)\s*(\+?91[\-\s]?\d{10}|[6-9]\d{9})/i);
+    if (emgPhoneMatch) {
+      slots.emergencyContactPhone = emgPhoneMatch[1].replace(/[\s\-]/g, '');
+    }
+    const emgRelMatch = text.match(/(?:emergency\s*(?:contact\s*)?relation(?:ship)?(?:\s+is|\s*:)?)\s*([A-Za-z]+)/i);
+    if (emgRelMatch) {
+      slots.emergencyContactRelationship = emgRelMatch[1].trim();
+    }
+
+    // 7. Statutory & KYC Details (PAN, Aadhaar, UAN, Nominee, PF)
+    const panMatch = text.match(/(?:PAN(?:\s+number)?(?:\s+is|\s*:)?)\s*([A-Z]{5}[0-9]{4}[A-Z])/i);
+    if (panMatch) {
+      slots.panNumber = panMatch[1].toUpperCase();
+    }
+    const aadhaarMatch = text.match(/(?:aadhaar|aadhar)(?:\s+number)?(?:\s+is|\s*:)?\s*(\d{4}\s*\d{4}\s*\d{4}|\d{12})/i);
+    if (aadhaarMatch) {
+      slots.aadhaarNumber = aadhaarMatch[1].replace(/\s+/g, '');
+    }
+    const uanMatch = text.match(/(?:UAN(?:\s+number)?(?:\s+is|\s*:)?)\s*(\d{12})/i);
+    if (uanMatch) {
+      slots.uanNumber = uanMatch[1];
+    }
+    const nomineeMatch = text.match(/(?:nominee(?:\s+name)?(?:\s+is|\s*:)?)\s*([A-Za-z\s]+?)(?=(?:,|\s+relation|\s+phone|\s+dob|$))/i);
+    if (nomineeMatch) {
+      slots.nomineeName = nomineeMatch[1].trim();
+    }
+    const nomineeRelMatch = text.match(/(?:nominee\s*relation(?:ship)?(?:\s+is|\s*:)?)\s*([A-Za-z]+)/i);
+    if (nomineeRelMatch) {
+      slots.nomineeRelationship = nomineeRelMatch[1].trim();
+    }
+    const pfMatch = text.match(/(?:pf|provident\s*fund)\s*(?:is\s*)?(enabled|disabled|applicable|not\s*applicable|true|false|yes|no)/i);
+    if (pfMatch) {
+      const v = pfMatch[1].toLowerCase();
+      slots.pfApplicable = !(v.includes('dis') || v.includes('not') || v === 'false' || v === 'no');
+    }
+  } catch (err) {
+    console.warn('[extractOnboardingSlots] Warning parsing slots:', err.message);
   }
 
   return slots;
+}
+
+/**
+ * Extract multiple employees from a batch onboarding command.
+ * 
+ * Supports formats like:
+ * - "Onboard 3 employees: John Smith - Sales - Manager - john@co.com, Jane Doe - IT - Developer - jane@co.com"
+ * - "Add employees: Name: John Smith, Dept: Sales, Role: Manager, Email: john@co.com | Name: Jane..."
+ * - Natural numbered lists: "1. John Smith, Sales, Manager, john@co.com"
+ * - JSON-like if LLM provides it
+ * 
+ * Returns array of slot objects or null if no multi-employee pattern detected.
+ */
+function extractBatchEmployees(text) {
+  // Detect batch intent keywords
+  const batchKeywords = /\b(onboard|add|create|hire)\s+(\d+)\s+employees?\b/i;
+  const listKeywords = /\b(employees?|people|team members?|staff)\s*[:\-]\s*\n?(.+)/is;
+  const hasMultiple = text.includes('\n') || text.includes('|') || /,\s*\d+\.\s/.test(text) || /\d\.\s+[A-Z]/.test(text);
+  
+  if (!batchKeywords.test(text) && !hasMultiple && !text.toLowerCase().includes('employees:') && !text.toLowerCase().includes('employees :')) {
+    return null; // Not a batch command
+  }
+
+  const employees = [];
+  const today = istDateOf();
+  
+  // Strategy 1: Numbered list "1. Name, Dept, Designation, Email" or "1. Name - Dept - Designation - Email"
+  const numberedPattern = /(?:^|\n)\s*\d+[\.\)]\s*([A-Za-z][\w\s]+?)[\s,-]+([A-Za-z][\w\s]+?)[\s,-]+([A-Za-z][\w\s]+?)[\s,-]+([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})/gm;
+  let match;
+  while ((match = numberedPattern.exec(text)) !== null) {
+    const nameParts = match[1].trim().split(/\s+/);
+    employees.push({
+      firstName: nameParts[0],
+      lastName: nameParts.slice(1).join(' ') || '',
+      name: match[1].trim(),
+      department: match[2].trim(),
+      designation: match[3].trim(),
+      email: match[4].trim(),
+      joiningDate: today
+    });
+  }
+  if (employees.length > 0) return employees;
+
+  // Strategy 2: Pipe or comma separated "Name | Dept | Designation | Email"
+  const pipeLines = text.split(/\||;|\n/).map(l => l.trim()).filter(l => l.length > 5);
+  for (const line of pipeLines) {
+    const parts = line.split(/[\s,\-]+(?=[A-Z@])/).filter(p => p.trim());
+    const emailInLine = line.match(/([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})/);
+    if (parts.length >= 3 && emailInLine) {
+      const allWords = parts[0].trim().split(/\s+/);
+      employees.push({
+        firstName: allWords[0],
+        lastName: allWords.slice(1).join(' ') || '',
+        name: parts[0].trim(),
+        department: parts[1]?.trim() || '',
+        designation: parts[2]?.trim() || '',
+        email: emailInLine[1],
+        joiningDate: today
+      });
+    }
+  }
+  if (employees.length > 0) return employees;
+
+  // Strategy 3: Line-by-line "Name - Dept - Designation - Email, joining Date"
+  const linePattern = /([A-Za-z][\w\s]{2,}?)\s*[-,]\s*([A-Za-z][\w\s]{2,}?)\s*[-,]\s*([A-Za-z][\w\s]{2,}?)\s*[-,]\s*([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})/gm;
+  while ((match = linePattern.exec(text)) !== null) {
+    const nameParts = match[1].trim().split(/\s+/);
+    employees.push({
+      firstName: nameParts[0],
+      lastName: nameParts.slice(1).join(' ') || '',
+      name: match[1].trim(),
+      department: match[2].trim(),
+      designation: match[3].trim(),
+      email: match[4].trim(),
+      joiningDate: today
+    });
+  }
+  if (employees.length > 0) return employees;
+
+  return null; // Could not parse
 }
 
 class AiService {
@@ -254,7 +401,7 @@ class AiService {
         ]
       };
 
-      const pending = createPendingConfirmation({
+      const pending = await createPendingConfirmation({
         organizationId,
         userId: userContext.id,
         intent: 'onboard_employee',
@@ -281,6 +428,7 @@ class AiService {
         ...pending,
         conversation_id: activeConversationId,
         message: assistantMsg,
+        reply: assistantMsg,
         summary
       };
       }
@@ -310,7 +458,31 @@ class AiService {
       };
     }
 
-    const { intent, params = {} } = parseResult || {};
+    let { intent, params = {} } = parseResult || {};
+
+    // Safety: a question must never trigger an action. If the model picked an action for
+    // something phrased as a question, answer with the matching read-only view instead.
+    const QUESTION_SAFE_ALTERNATIVE = {
+      remind_missing_punch: 'get_missing_punch',
+      approve_low_risk_leaves: 'get_leave_requests',
+      check_in: 'get_my_attendance',
+      check_out: 'get_my_attendance',
+      apply_leave: 'get_my_leave_balance',
+      cancel_my_leave: 'get_my_leave_requests',
+      update_my_profile: 'get_my_profile',
+      update_employee: 'get_employee_details',
+      update_employee_salary: 'get_payroll_information',
+      deactivate_employee: 'get_employee_details',
+      create_employee: 'list_employees',
+      bulk_onboard_employees: 'list_employees'
+    };
+    const isQuestion = /\?\s*$/.test(commandText.trim()) ||
+      /^(who|what|which|when|where|why|how|is|are|am|did|does|do|has|have|had|was|were|any)\b/i.test(commandText.trim());
+    const isPoliteRequest = /^(can|could|would|will)\s+(you|u|stella)\b|^please\b/i.test(commandText.trim());
+    if (intent && QUESTION_SAFE_ALTERNATIVE[intent] && isQuestion && !isPoliteRequest) {
+      console.warn(`[AiService] Question "${commandText.slice(0, 80)}" resolved to action ${intent}; answering read-only instead.`);
+      intent = QUESTION_SAFE_ALTERNATIVE[intent];
+    }
 
     if (!intent || intent === 'unknown') {
       const unkMsg = "I didn't understand that command. Try asking to view attendance, apply for leave, check salary, manage employees, or view your profile.";
@@ -367,6 +539,76 @@ class AiService {
     }
 
     // 9. Onboarding Interceptor for Admin Intent: Check Slot Completeness
+    // 9a. BULK ONBOARDING — detect multiple employees first
+    if ((intent === 'onboard_employee' || intent === 'create_employee' || intent === 'bulk_onboard_employees') &&
+        (params.employees?.length > 0 || extractBatchEmployees(commandText))) {
+      
+      // Try to extract batch from command text if not already provided by LLM
+      const batchEmployees = params.employees && params.employees.length > 0
+        ? params.employees
+        : extractBatchEmployees(commandText);
+
+      if (batchEmployees && batchEmployees.length > 1) {
+        // Build preview summary for all employees
+        const bulletList = batchEmployees.map((e, i) => {
+          const name = e.name || `${e.firstName || ''} ${e.lastName || ''}`.trim() || `Employee ${i+1}`;
+          return `${i+1}. ${name} — ${e.designation || '?'} @ ${e.department || '?'} — ${e.email || '?'}`;
+        }).join('\n');
+
+        const missingInfo = batchEmployees.filter(e => !e.email || !e.department || !e.designation || (!e.name && !e.firstName));
+        if (missingInfo.length > 0) {
+          const names = missingInfo.map((e, i) => e.name || e.firstName || `Employee #${i+1}`).join(', ');
+          const incompleteMsg = `I detected ${batchEmployees.length} employees to onboard, but some entries have missing info (${names}). Please provide: Name, Department, Designation, and Email for each employee.\n\nFormat:\n1. Name - Department - Designation - email@company.com\n2. Name - Department - Designation - email@company.com`;
+          await conversationService.addMessage(activeConversationId, organizationId, 'assistant', incompleteMsg);
+          return { success: false, conversation_id: activeConversationId, message: incompleteMsg };
+        }
+
+        const pending = await createPendingConfirmation({
+          organizationId,
+          userId: userContext.id,
+          intent: 'bulk_onboard_employees',
+          toolName: 'bulk_onboard_employees',
+          params: { employees: batchEmployees },
+          promptMessage: `Confirm bulk onboarding of ${batchEmployees.length} employees`,
+          entityLabel: `${batchEmployees.length} employees`,
+          impactDescription: `This will create ${batchEmployees.length} user accounts, employee profiles, initialize leave balances, and generate onboarding checklists for each.`,
+          originalCommand: commandText,
+          summary: { employees: batchEmployees }
+        });
+
+        await conversationService.setWorkflowState(activeConversationId, organizationId, userContext.id, {
+          workflow: 'bulk_onboarding',
+          step: 'awaiting_confirmation',
+          confirmationId: pending.confirmation_id,
+          employees: batchEmployees
+        });
+
+        const assistantMsg = `I'll onboard **${batchEmployees.length} employees** for you. Here's the summary:\n\n${bulletList}\n\nPlease confirm to proceed with creating all ${batchEmployees.length} employee accounts.`;
+        await conversationService.addMessage(activeConversationId, organizationId, 'assistant', assistantMsg);
+        return {
+          ...pending,
+          conversation_id: activeConversationId,
+          message: assistantMsg,
+          summary: { employees: batchEmployees },
+          isBulk: true,
+          employeeCount: batchEmployees.length
+        };
+      }
+    }
+
+    // 9b. Check for active bulk onboarding workflow state
+    if (workflowState && workflowState.workflow === 'bulk_onboarding') {
+      // Already handled above in step 3 — but this catches any follow-up
+      const lowerCmd = commandText.trim().toLowerCase();
+      if (['cancel', 'abort', 'stop', 'quit'].includes(lowerCmd)) {
+        await conversationService.clearWorkflowState(activeConversationId, organizationId, userContext.id);
+        const msg = 'Bulk onboarding cancelled. No employees were created.';
+        await conversationService.addMessage(activeConversationId, organizationId, 'assistant', msg);
+        return { success: true, conversation_id: activeConversationId, message: msg };
+      }
+    }
+
+    // 9c. Single employee Onboarding Interceptor: Check Slot Completeness
     if (intent === 'onboard_employee' || intent === 'create_employee') {
       let initialSlots = {
         firstName: params.firstName || (params.name ? params.name.split(' ')[0] : (params.employee ? params.employee.split(' ')[0] : '')),
@@ -402,6 +644,7 @@ class AiService {
           conversation_id: activeConversationId,
           step: 'collecting_slots',
           message: promptMsg,
+          reply: promptMsg,
           missing_slots: missing,
           slots: initialSlots
         };
@@ -427,7 +670,7 @@ class AiService {
         ]
       };
 
-      const pending = createPendingConfirmation({
+      const pending = await createPendingConfirmation({
         organizationId,
         userId: userContext.id,
         intent: 'onboard_employee',
@@ -454,6 +697,7 @@ class AiService {
         ...pending,
         conversation_id: activeConversationId,
         message: assistantMsg,
+        reply: assistantMsg,
         summary
       };
     }
@@ -591,6 +835,33 @@ class AiService {
           action: 'Deactivate Employee Account',
           impact: impactDescription
         };
+      } else if (intent === 'approve_low_risk_leaves') {
+        const lowRisk = (await briefingService.assessPendingLeaves(organizationId)).filter(l => l.risk === 'low');
+        if (lowRisk.length === 0) {
+          const noneMsg = 'There are no low-risk leave requests to approve right now. Anything still pending needs a manual review.';
+          await conversationService.addMessage(activeConversationId, organizationId, 'assistant', noneMsg);
+          return { success: true, conversation_id: activeConversationId, message: noneMsg };
+        }
+        entityLabel = `${lowRisk.length} low-risk leave request(s)`;
+        impactDescription = `Approves leave for ${lowRisk.map(l => l.employee).join(', ')}.`;
+        promptMessage = `I found ${entityLabel}: ${lowRisk.map(l => `${l.employee} (${l.days} day(s) from ${l.start_date})`).join(', ')}. Each is 2 days or less, has balance and no teammate already off. Approve all of them?`;
+        summary = {
+          name: entityLabel,
+          action: 'Approve Low-Risk Leaves',
+          impact: impactDescription
+        };
+      } else if (intent === 'remind_missing_punch') {
+        const missing = await briefingService.employeesWithoutPunch(organizationId);
+        if (missing.length === 0) {
+          const noneMsg = 'Everyone has punched in or is on approved leave. No reminders needed.';
+          await conversationService.addMessage(activeConversationId, organizationId, 'assistant', noneMsg);
+          return { success: true, conversation_id: activeConversationId, message: noneMsg };
+        }
+        const names = missing.map(m => `${m.first_name} ${m.last_name || ''}`.trim());
+        entityLabel = `${missing.length} employee(s)`;
+        impactDescription = `Sends a punch-in reminder to ${names.slice(0, 10).join(', ')}${names.length > 10 ? ` and ${names.length - 10} more` : ''}.`;
+        promptMessage = `${missing.length} employee(s) have not punched in today: ${names.slice(0, 10).join(', ')}${names.length > 10 ? ` and ${names.length - 10} more` : ''}. Send each of them a reminder?`;
+        summary = { name: entityLabel, action: 'Send punch-in reminders', impact: impactDescription };
       } else if (intent === 'update_employee_salary') {
         entityLabel = emp ? `${emp.first_name} ${emp.last_name} (${emp.employee_code})` : 'Employee';
         impactDescription = `Modifies employee salary to ₹${params.newSalary || params.basicSalary}.`;
@@ -602,7 +873,7 @@ class AiService {
         };
       }
 
-      const pending = createPendingConfirmation({
+      const pending = await createPendingConfirmation({
         organizationId,
         userId: userContext.id,
         intent,
@@ -697,10 +968,10 @@ class AiService {
       // ── General / Greetings ──
       case 'stella_greeting': {
         const isAdmin = ['SUPER_ADMIN', 'ORG_ADMIN', 'HR_ADMIN'].some(r => userContext.roles?.includes(r));
-        const adminOptions = isAdmin ? '\n- 👥 View employees, absent lists, and department reports\n- 🚀 Onboard new employees' : '';
+        const adminOptions = isAdmin ? '\n- 👥 View employees, absent lists, and department reports\n- 🚀 Onboard new employees\n- ✅ Approve all low-risk leaves in one go\n- 🔔 Remind everyone who has not punched in' : '';
         return {
           success: true,
-          message: `Hello! I'm Stella, your HRMS AI Assistant. 🌟\n\nI can help you with:\n- 📅 Checking your attendance & clocking in/out\n- 🌴 Checking leave balances & applying for leave\n- 💰 Viewing payslip details\n- 👤 Viewing your profile${adminOptions}\n\nHow can I help you today?`
+          message: `Hello! I'm Stella, your HRMS AI Assistant. 🌟\n\nI can help you with:\n- ☀️ Your daily briefing: ask \"what should I do today?\"\n- 📅 Checking your attendance & clocking in/out\n- 🌴 Checking leave balances & applying for leave\n- 💰 Viewing payslip details\n- 👤 Viewing your profile${adminOptions}\n\nHow can I help you today?`
         };
       }
 
@@ -748,6 +1019,12 @@ class AiService {
 
       case 'get_my_onboarding_status':
         return await onboardingTools.getMyOnboardingStatus(organizationId, userContext);
+
+      case 'bulk_onboard_employees':
+      case 'onboard_employees': {
+        const employees = params.employees || [];
+        return await onboardingTools.executeBulkOnboardWorkflow(organizationId, employees, userContext);
+      }
 
       case 'get_my_tasks':
         return await taskTools.getMyTasks(organizationId, userContext);
@@ -859,6 +1136,68 @@ class AiService {
       case 'get_insights':
         return await insightTools.getInsights(organizationId, userContext, params);
 
+      // ── Productivity: Daily Briefing, bulk actions, sales leads ──
+      case 'get_daily_briefing': {
+        const briefing = await briefingService.getBriefing(userContext);
+        return {
+          success: true,
+          message: briefingService.briefingToText(briefing),
+          data: { type: 'briefing', ...briefing }
+        };
+      }
+
+      case 'approve_low_risk_leaves':
+      case 'remind_missing_punch':
+        return await briefingService.runAction(userContext, intent);
+
+      case 'get_my_today_status': return await workplaceTools.getMyTodayStatus(organizationId, userContext);
+      case 'get_holidays': return await workplaceTools.getHolidays(organizationId);
+      case 'get_announcements': return await workplaceTools.getAnnouncements(organizationId);
+      case 'get_my_manager': return await workplaceTools.getMyManager(organizationId, userContext);
+      case 'get_my_expenses': return await workplaceTools.getMyExpenses(organizationId, userContext);
+      case 'salary_privacy': return workplaceTools.salaryPrivacy();
+      case 'get_pending_expenses': return await workplaceTools.getPendingExpenses(organizationId);
+      case 'get_job_openings': return await workplaceTools.getJobOpenings(organizationId);
+      case 'get_job_applications': return await workplaceTools.getJobApplications(organizationId);
+      case 'get_on_leave_today': return await workplaceTools.getOnLeaveToday(organizationId);
+      case 'get_headcount': return await workplaceTools.getHeadcount(organizationId);
+      case 'get_today_attendance_summary': return await workplaceTools.getTodayAttendanceSummary(organizationId);
+
+      case 'get_missing_punch': {
+        const missing = await briefingService.employeesWithoutPunch(organizationId);
+        if (missing.length === 0) {
+          return { success: true, message: 'Everyone has punched in today or is on approved leave.', data: [] };
+        }
+        const lines = missing.slice(0, 25).map(m => `• **${`${m.first_name} ${m.last_name || ''}`.trim()}**${m.employee_code ? ` (${m.employee_code})` : ''}`);
+        return {
+          success: true,
+          message: `**${missing.length}** employee(s) have not punched in today (people on approved leave are excluded):\n${lines.join('\n')}${missing.length > 25 ? `\n…and ${missing.length - 25} more.` : ''}\n\nSay "remind everyone who has not punched in" and I will send them a reminder after you confirm.`,
+          data: missing
+        };
+      }
+
+      case 'get_demo_requests': {
+        const { canManageLeads } = require('../../controllers/leadController');
+        if (!(await canManageLeads(userContext))) {
+          return { success: false, status: 403, message: 'Demo requests are only visible to the JMK sales team.' };
+        }
+        const [leads] = await db.query(
+          "SELECT full_name, company_name, segment, team_size, ai_score, ai_priority, ai_next_action FROM demo_requests WHERE status IN ('new', 'contacted') ORDER BY ai_score DESC, created_at DESC LIMIT 8"
+        );
+        if (leads.length === 0) {
+          return { success: true, message: 'No open demo requests right now. New website requests will appear here, already scored.' };
+        }
+        const icon = { hot: '🔥', warm: '🟠', cold: '🔵' };
+        const lines = leads.map((l, i) =>
+          `${i + 1}. ${icon[l.ai_priority] || ''} ${l.company_name || l.full_name} (${l.segment === 'individual' ? 'Individual' : l.team_size || 'Business'}), score ${l.ai_score}. Next: ${l.ai_next_action}`
+        );
+        return {
+          success: true,
+          message: `Here are your open demo requests, best first:\n\n${lines.join('\n')}\n\nOpen Leads in the sidebar to see drafted replies.`,
+          data: leads
+        };
+      }
+
       default:
         return {
           success: false,
@@ -887,7 +1226,7 @@ class AiService {
     const userRole = (userContext.roles && userContext.roles[0]) || 'EMPLOYEE';
 
     if (!confirmed) {
-      cancelConfirmation(confirmationId, userContext.id, organizationId);
+      await cancelConfirmation(confirmationId, userContext.id, organizationId);
 
       // Clear any pending workflow state in conversation
       await db.query(
@@ -912,7 +1251,7 @@ class AiService {
       };
     }
 
-    const validation = consumeConfirmation(confirmationId, userContext.id, organizationId);
+    const validation = await consumeConfirmation(confirmationId, userContext.id, organizationId);
     if (!validation.valid) {
       return {
         success: false,
@@ -940,6 +1279,16 @@ class AiService {
         );
       } else if (rec.intent === 'onboard_employee' || rec.intent === 'create_employee') {
         result = await onboardingTools.executeOnboardWorkflow(organizationId, rec.params, userContext);
+
+      } else if (rec.intent === 'approve_low_risk_leaves') {
+        result = await briefingService.runAction(userContext, 'approve_low_risk_leaves');
+
+      } else if (rec.intent === 'remind_missing_punch') {
+        result = await briefingService.runAction(userContext, 'remind_missing_punch');
+
+      } else if (rec.intent === 'bulk_onboard_employees') {
+        const employees = rec.params.employees || [];
+        result = await onboardingTools.executeBulkOnboardWorkflow(organizationId, employees, userContext);
 
       } else {
         result = { success: false, status: 400, message: `Unsupported confirmed action: ${rec.intent}` };
@@ -986,7 +1335,11 @@ class AiService {
 
     if (isAdmin) {
       return [
+        "What should I do today?",
+        "Approve low-risk leaves",
+        "Remind employees who haven't punched in",
         "Onboard Rahul as Junior Associate in IT",
+        "Onboard 3 employees: 1. John Smith - Sales - Manager - john@co.com  2. Jane Doe - IT - Developer - jane@co.com  3. Raj Kumar - Finance - Analyst - raj@co.com",
         "Show employees who were absent yesterday",
         "Show employees absent today",
         "Show employees on leave today",
@@ -999,6 +1352,7 @@ class AiService {
     }
 
     return [
+      "What should I do today?",
       "How many leaves do I have?",
       "Apply leave for Friday",
       "Show my attendance this month",

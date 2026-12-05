@@ -1,323 +1,412 @@
-import React from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { 
   Calendar, Download, TrendingUp, TrendingDown, 
   Target, ClipboardList, Clock, AlertTriangle, 
-  Star, Award, Code, BarChart2, Package, Megaphone, IndianRupee, Users, ChevronRight, BarChart, ArrowLeft
+  Star, Award, BarChart2, Plus, RefreshCw,
+  X, CheckCircle, User, ArrowLeft
 } from 'lucide-react';
+import { performanceApi } from '../../../services/performanceApi';
+import { getEmployees } from '../../../services/employeeApi';
 import './Performance.css';
+
+function Toast({ msg, type = 'success', onClose }) {
+  useEffect(() => { const t = setTimeout(onClose, 3000); return () => clearTimeout(t); }, [onClose]);
+  const bg = type === 'success' ? '#dcfce7' : '#fee2e2';
+  const color = type === 'success' ? '#059669' : '#ef4444';
+  return (
+    <div style={{ position:'fixed', top:'20px', right:'24px', zIndex:9999, padding:'12px 20px',
+      borderRadius:'8px', fontSize:'14px', fontWeight:500, backgroundColor:bg, color,
+      border:`1px solid ${type === 'success' ? '#6ee7b7' : '#fca5a5'}`, boxShadow:'0 4px 12px rgba(0,0,0,0.1)',
+      display:'flex', alignItems:'center', gap:'8px' }}>
+      <CheckCircle size={16} /> {msg}
+    </div>
+  );
+}
+
+function CreateCycleModal({ onSave, onClose }) {
+  const [form, setForm] = useState({ name: '', cycle_type: 'Annual', start_date: '', end_date: '', description: '' });
+  const s = (k, v) => setForm(f => ({ ...f, [k]: v }));
+  const is = { width:'100%', boxSizing:'border-box', padding:'9px 12px', border:'1px solid #d1d5db', borderRadius:'6px', fontSize:'13px', outline:'none' };
+  return (
+    <div style={{ position:'fixed', inset:0, background:'rgba(0,0,0,0.4)', zIndex:1000, display:'flex', alignItems:'center', justifyContent:'center', padding:'16px' }} onClick={onClose}>
+      <div style={{ background:'#fff', borderRadius:'12px', width:'100%', maxWidth:'480px', boxShadow:'0 20px 60px rgba(0,0,0,0.2)' }} onClick={e => e.stopPropagation()}>
+        <div style={{ padding:'20px 24px', borderBottom:'1px solid #e5e7eb', display:'flex', justifyContent:'space-between', alignItems:'center' }}>
+          <h3 style={{ margin:0 }}>Create Review Cycle</h3>
+          <button onClick={onClose} style={{ background:'none', border:'none', cursor:'pointer' }}><X size={20} /></button>
+        </div>
+        <div style={{ padding:'24px', display:'grid', gap:'14px' }}>
+          <div><label style={{ fontSize:'13px', fontWeight:600, display:'block', marginBottom:'5px' }}>Cycle Name *</label>
+            <input style={is} placeholder="e.g. Q3 2026 Performance Review" value={form.name} onChange={e => s('name', e.target.value)} /></div>
+          <div><label style={{ fontSize:'13px', fontWeight:600, display:'block', marginBottom:'5px' }}>Type</label>
+            <select style={is} value={form.cycle_type} onChange={e => s('cycle_type', e.target.value)}>
+              {['Annual','Semi-Annual','Quarterly','Monthly','Probation'].map(t => <option key={t}>{t}</option>)}</select></div>
+          <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr', gap:'14px' }}>
+            <div><label style={{ fontSize:'13px', fontWeight:600, display:'block', marginBottom:'5px' }}>Start Date *</label>
+              <input type="date" style={is} value={form.start_date} onChange={e => s('start_date', e.target.value)} /></div>
+            <div><label style={{ fontSize:'13px', fontWeight:600, display:'block', marginBottom:'5px' }}>End Date *</label>
+              <input type="date" style={is} value={form.end_date} onChange={e => s('end_date', e.target.value)} /></div>
+          </div>
+          <div><label style={{ fontSize:'13px', fontWeight:600, display:'block', marginBottom:'5px' }}>Description</label>
+            <textarea style={{ ...is, resize:'vertical' }} rows={2} value={form.description} onChange={e => s('description', e.target.value)} /></div>
+        </div>
+        <div style={{ padding:'16px 24px', borderTop:'1px solid #e5e7eb', display:'flex', justifyContent:'flex-end', gap:'12px' }}>
+          <button onClick={onClose} style={{ padding:'10px 20px', border:'1px solid #d1d5db', borderRadius:'8px', background:'#fff', cursor:'pointer' }}>Cancel</button>
+          <button onClick={() => { if (!form.name || !form.start_date || !form.end_date) { alert('Name and dates required'); return; } onSave(form); }}
+            style={{ padding:'10px 20px', border:'none', borderRadius:'8px', background:'#2563eb', color:'#fff', cursor:'pointer', fontWeight:600 }}>Create Cycle</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function CreateGoalModal({ employees, cycles, onSave, onClose }) {
+  const [form, setForm] = useState({ user_id: '', cycle_id: '', title: '', description: '', target_value: '', unit: '', due_date: '', weight: 1 });
+  const s = (k, v) => setForm(f => ({ ...f, [k]: v }));
+  const is = { width:'100%', boxSizing:'border-box', padding:'9px 12px', border:'1px solid #d1d5db', borderRadius:'6px', fontSize:'13px', outline:'none' };
+  return (
+    <div style={{ position:'fixed', inset:0, background:'rgba(0,0,0,0.4)', zIndex:1000, display:'flex', alignItems:'center', justifyContent:'center', padding:'16px' }} onClick={onClose}>
+      <div style={{ background:'#fff', borderRadius:'12px', width:'100%', maxWidth:'480px', maxHeight:'90vh', overflowY:'auto', boxShadow:'0 20px 60px rgba(0,0,0,0.2)' }} onClick={e => e.stopPropagation()}>
+        <div style={{ padding:'20px 24px', borderBottom:'1px solid #e5e7eb', display:'flex', justifyContent:'space-between', alignItems:'center' }}>
+          <h3 style={{ margin:0 }}>Set Goal</h3>
+          <button onClick={onClose} style={{ background:'none', border:'none', cursor:'pointer' }}><X size={20} /></button>
+        </div>
+        <div style={{ padding:'24px', display:'grid', gap:'14px' }}>
+          <div><label style={{ fontSize:'13px', fontWeight:600, display:'block', marginBottom:'5px' }}>Employee *</label>
+            <select style={is} value={form.user_id} onChange={e => s('user_id', e.target.value)}>
+              <option value="">Select employee…</option>
+              {employees.map(e => <option key={e.id} value={e.id}>{e.first_name} {e.last_name}</option>)}</select></div>
+          <div><label style={{ fontSize:'13px', fontWeight:600, display:'block', marginBottom:'5px' }}>Review Cycle</label>
+            <select style={is} value={form.cycle_id} onChange={e => s('cycle_id', e.target.value)}>
+              <option value="">— No cycle —</option>
+              {cycles.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select></div>
+          <div><label style={{ fontSize:'13px', fontWeight:600, display:'block', marginBottom:'5px' }}>Goal Title *</label>
+            <input style={is} placeholder="e.g. Increase sales by 20%" value={form.title} onChange={e => s('title', e.target.value)} /></div>
+          <div><label style={{ fontSize:'13px', fontWeight:600, display:'block', marginBottom:'5px' }}>Description</label>
+            <textarea style={{ ...is, resize:'vertical' }} rows={2} value={form.description} onChange={e => s('description', e.target.value)} /></div>
+          <div style={{ display:'grid', gridTemplateColumns:'1fr 1fr 1fr', gap:'14px' }}>
+            <div><label style={{ fontSize:'13px', fontWeight:600, display:'block', marginBottom:'5px' }}>Target Value</label>
+              <input type="number" style={is} value={form.target_value} onChange={e => s('target_value', e.target.value)} /></div>
+            <div><label style={{ fontSize:'13px', fontWeight:600, display:'block', marginBottom:'5px' }}>Unit</label>
+              <input style={is} placeholder="%, ₹, items…" value={form.unit} onChange={e => s('unit', e.target.value)} /></div>
+            <div><label style={{ fontSize:'13px', fontWeight:600, display:'block', marginBottom:'5px' }}>Weight</label>
+              <input type="number" style={is} min={1} max={10} value={form.weight} onChange={e => s('weight', e.target.value)} /></div>
+          </div>
+          <div><label style={{ fontSize:'13px', fontWeight:600, display:'block', marginBottom:'5px' }}>Due Date</label>
+            <input type="date" style={is} value={form.due_date} onChange={e => s('due_date', e.target.value)} /></div>
+        </div>
+        <div style={{ padding:'16px 24px', borderTop:'1px solid #e5e7eb', display:'flex', justifyContent:'flex-end', gap:'12px' }}>
+          <button onClick={onClose} style={{ padding:'10px 20px', border:'1px solid #d1d5db', borderRadius:'8px', background:'#fff', cursor:'pointer' }}>Cancel</button>
+          <button onClick={() => { if (!form.user_id || !form.title) { alert('Employee and goal title required'); return; } onSave(form); }}
+            style={{ padding:'10px 20px', border:'none', borderRadius:'8px', background:'#2563eb', color:'#fff', cursor:'pointer', fontWeight:600 }}>Set Goal</button>
+        </div>
+      </div>
+    </div>
+  );
+}
 
 const Performance = () => {
   const navigate = useNavigate();
-  // Mock Data
-  const deptData = [
-    { name: 'Engineering', employees: 124, compPct: 81, goalComp: '78%', rating: 4.2, trend: 9.3, icon: Code, color: '#8b5cf6', bg: '#ede9fe', barColor: '#10b981' },
-    { name: 'Sales', employees: 86, compPct: 74, goalComp: '76%', rating: 4.0, trend: 6.2, icon: BarChart2, color: '#3b82f6', bg: '#dbeafe', barColor: '#3b82f6' },
-    { name: 'Product', employees: 42, compPct: 62, goalComp: '65%', rating: 3.7, trend: 2.1, icon: Package, color: '#f97316', bg: '#ffedd5', barColor: '#f59e0b' },
-    { name: 'Marketing', employees: 38, compPct: 58, goalComp: '60%', rating: 3.6, trend: -1.4, icon: Megaphone, color: '#ec4899', bg: '#fce7f3', barColor: '#ef4444' },
-    { name: 'Finance', employees: 28, compPct: 76, goalComp: '80%', rating: 4.1, trend: 7.8, icon: IndianRupee, color: '#10b981', bg: '#d1fae5', barColor: '#10b981' },
-    { name: 'HR', employees: 15, compPct: 67, goalComp: '70%', rating: 3.9, trend: 3.3, icon: Users, color: '#8b5cf6', bg: '#ede9fe', barColor: '#a855f7' },
-  ];
+  const [stats, setStats] = useState(null);
+  const [cycles, setCycles] = useState([]);
+  const [goals, setGoals] = useState([]);
+  const [reviews, setReviews] = useState([]);
+  const [employees, setEmployees] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [activeTab, setActiveTab] = useState('overview');
+  const [toast, setToast] = useState(null);
+  const [showCreateCycle, setShowCreateCycle] = useState(false);
+  const [showCreateGoal, setShowCreateGoal] = useState(false);
 
-  const upcomingReviews = [
-    { title: 'Sales Team Reviews', due: 'Due in 5 days', count: 18, id: 'SJ', bg: '#fce7f3', color: '#ec4899' },
-    { title: 'Engineering Reviews', due: 'Due in 7 days', count: 24, id: 'ENG', bg: '#d1fae5', color: '#10b981' },
-    { title: 'Marketing Reviews', due: 'Due in 10 days', count: 12, id: 'MKT', bg: '#ffedd5', color: '#f97316' },
-  ];
+  const showToast = (msg, type = 'success') => setToast({ msg, type });
+
+  const fetchData = useCallback(async () => {
+    try {
+      const [statsRes, cyclesRes, goalsRes, reviewsRes, empRes] = await Promise.all([
+        performanceApi.getStats(),
+        performanceApi.getCycles(),
+        performanceApi.getGoals(),
+        performanceApi.getReviews(),
+        getEmployees(),
+      ]);
+      if (statsRes.data.success) setStats(statsRes.data.data);
+      if (cyclesRes.data.success) setCycles(cyclesRes.data.data || []);
+      if (goalsRes.data.success) setGoals(goalsRes.data.data || []);
+      if (reviewsRes.data.success) setReviews(reviewsRes.data.data || []);
+      if (empRes.success) setEmployees(empRes.data?.employees || []);
+    } catch (err) {
+      console.error('Performance fetch error:', err);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => { fetchData(); }, [fetchData]);
+
+  const handleCreateCycle = async (form) => {
+    try {
+      await performanceApi.createCycle(form);
+      setShowCreateCycle(false);
+      showToast('Review cycle created!');
+      fetchData();
+    } catch (err) { showToast(err.response?.data?.message || 'Error', 'error'); }
+  };
+
+  const handleCreateGoal = async (form) => {
+    try {
+      await performanceApi.createGoal(form);
+      setShowCreateGoal(false);
+      showToast('Goal created!');
+      fetchData();
+    } catch (err) { showToast(err.response?.data?.message || 'Error', 'error'); }
+  };
+
+  const handleUpdateGoalProgress = async (id, progress) => {
+    try {
+      await performanceApi.updateGoal(id, { progress, status: progress >= 100 ? 'Completed' : 'Active' });
+      setGoals(prev => prev.map(g => g.id === id ? { ...g, progress } : g));
+    } catch (err) { showToast('Failed to update goal', 'error'); }
+  };
+
+  const fmtDate = (d) => { try { return d ? new Date(d).toLocaleDateString('en-IN', { day:'2-digit', month:'short', year:'numeric' }) : '—'; } catch { return d || '—'; } };
+
+  const kpis = stats ? [
+    { label: 'Active Cycles', value: stats.cycles || 0, icon: Calendar, color: '#2563eb', bg: '#eff6ff' },
+    { label: 'Total Goals', value: stats.goals?.total || 0, icon: Target, color: '#059669', bg: '#dcfce7' },
+    { label: 'Goals Completed', value: stats.goals?.completed || 0, icon: CheckCircle, color: '#10b981', bg: '#d1fae5' },
+    { label: 'Reviews Total', value: stats.reviews?.total || 0, icon: ClipboardList, color: '#7c3aed', bg: '#ede9fe' },
+    { label: 'Reviews Completed', value: stats.reviews?.completed || 0, icon: Star, color: '#f59e0b', bg: '#fef3c7' },
+    { label: 'Pending Reviews', value: stats.reviews?.pending || 0, icon: Clock, color: '#ef4444', bg: '#fee2e2' },
+  ] : [];
 
   return (
     <div className="perf-dashboard">
-      
+      {toast && <Toast msg={toast.msg} type={toast.type} onClose={() => setToast(null)} />}
+      {showCreateCycle && <CreateCycleModal onSave={handleCreateCycle} onClose={() => setShowCreateCycle(false)} />}
+      {showCreateGoal && <CreateGoalModal employees={employees} cycles={cycles} onSave={handleCreateGoal} onClose={() => setShowCreateGoal(false)} />}
+
       {/* Header */}
-      <div className="perf-header" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
-          <button 
-            type="button" 
-            onClick={() => navigate(-1)}
-            style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', padding: '6px 12px', fontSize: '13px', borderRadius: '6px', border: '1px solid #cbd5e1', background: '#fff', cursor: 'pointer', color: '#334155', fontWeight: 500 }}
-            title="Go Back"
-          >
+      <div className="perf-header" style={{ display:'flex', alignItems:'center', justifyContent:'space-between', gap:'12px' }}>
+        <div style={{ display:'flex', alignItems:'center', gap:'12px' }}>
+          <button onClick={() => navigate(-1)} style={{ display:'inline-flex', alignItems:'center', gap:'5px', padding:'6px 12px', fontSize:'13px', borderRadius:'6px', border:'1px solid #cbd5e1', background:'#fff', cursor:'pointer' }}>
             <ArrowLeft size={14} /> Back
           </button>
-          <h1 className="perf-title" style={{ margin: 0 }}>Performance</h1>
+          <h1 className="perf-title" style={{ margin:0 }}>Performance Management</h1>
         </div>
-        <div className="perf-header-actions">
-          <div className="perf-date-picker">
-            <span>Q3 (Jul - Sep 2026)</span>
-            <Calendar size={16} />
-          </div>
-          <button className="perf-export-btn">
-            <Download size={16} />
-            Export Report
+        <div style={{ display:'flex', gap:'8px' }}>
+          <button onClick={() => setShowCreateGoal(true)}
+            style={{ padding:'8px 16px', border:'1px solid #e2e8f0', borderRadius:'8px', background:'#fff', cursor:'pointer', fontSize:'13px', fontWeight:600, display:'flex', alignItems:'center', gap:'6px' }}>
+            <Plus size={14} /> Set Goal
+          </button>
+          <button onClick={() => setShowCreateCycle(true)}
+            style={{ padding:'8px 16px', border:'none', borderRadius:'8px', background:'#2563eb', color:'#fff', cursor:'pointer', fontSize:'13px', fontWeight:600, display:'flex', alignItems:'center', gap:'6px' }}>
+            <Plus size={14} /> New Cycle
           </button>
         </div>
       </div>
 
       {/* KPI Cards */}
-      <div className="perf-kpi-row">
-        <div className="perf-kpi-card">
-          <div className="perf-kpi-top">
-            <div className="perf-kpi-icon bg-purple"><BarChart size={18} color="#8b5cf6" /></div>
-            <div>
-              <div className="perf-kpi-label">Overall Completion</div>
-              <div className="perf-kpi-value">65%</div>
-            </div>
-          </div>
-          <div className="perf-kpi-bottom">
-            <span className="perf-kpi-desc">Q3 Completion</span>
-            <div className="perf-kpi-trend text-green"><TrendingUp size={12} /> 8.4%</div>
-            <span className="perf-kpi-vs">vs Q2 (56.6%)</span>
-          </div>
-        </div>
-
-        <div className="perf-kpi-card">
-          <div className="perf-kpi-top">
-            <div className="perf-kpi-icon bg-green"><Target size={18} color="#10b981" /></div>
-            <div>
-              <div className="perf-kpi-label">Goals Completed</div>
-              <div className="perf-kpi-value">72%</div>
-            </div>
-          </div>
-          <div className="perf-kpi-bottom">
-            <span className="perf-kpi-desc">of total goals</span>
-            <div className="perf-kpi-trend text-green"><TrendingUp size={12} /> 6.7%</div>
-            <span className="perf-kpi-vs">vs Q2 (65.3%)</span>
-          </div>
-        </div>
-
-        <div className="perf-kpi-card">
-          <div className="perf-kpi-top">
-            <div className="perf-kpi-icon bg-blue"><ClipboardList size={18} color="#3b82f6" /></div>
-            <div>
-              <div className="perf-kpi-label">Reviews Completed</div>
-              <div className="perf-kpi-value">312</div>
-            </div>
-          </div>
-          <div className="perf-kpi-bottom">
-            <span className="perf-kpi-desc">of 480 reviews</span>
-            <div className="perf-kpi-trend text-green"><TrendingUp size={12} /> 12.3%</div>
-            <span className="perf-kpi-vs">vs Q2 (278)</span>
-          </div>
-        </div>
-
-        <div className="perf-kpi-card">
-          <div className="perf-kpi-top">
-            <div className="perf-kpi-icon bg-orange"><Clock size={18} color="#f97316" /></div>
-            <div>
-              <div className="perf-kpi-label">Pending Reviews</div>
-              <div className="perf-kpi-value">168</div>
-            </div>
-          </div>
-          <div className="perf-kpi-bottom">
-            <span className="perf-kpi-desc">to be completed</span>
-            <div className="perf-kpi-trend text-red"><TrendingDown size={12} /> 5.1%</div>
-            <span className="perf-kpi-vs">vs Q2 (177)</span>
-          </div>
-        </div>
-
-        <div className="perf-kpi-card">
-          <div className="perf-kpi-top">
-            <div className="perf-kpi-icon bg-red"><AlertTriangle size={18} color="#ef4444" /></div>
-            <div>
-              <div className="perf-kpi-label">Overdue Reviews</div>
-              <div className="perf-kpi-value">24</div>
-            </div>
-          </div>
-          <div className="perf-kpi-bottom">
-            <span className="perf-kpi-desc">past due date</span>
-            <div className="perf-kpi-trend text-red"><TrendingDown size={12} /> 14.3%</div>
-            <span className="perf-kpi-vs">vs Q2 (28)</span>
-          </div>
-        </div>
-      </div>
-
-      {/* Middle Row */}
-      <div className="perf-middle-row">
-        
-        {/* Department Overview Table */}
-        <div className="perf-panel col-span-2">
-          <div className="perf-panel-header">
-            <h3>Department Performance Overview</h3>
-          </div>
-          <table className="perf-table">
-            <thead>
-              <tr>
-                <th>Department</th>
-                <th>Employees</th>
-                <th>Completion %</th>
-                <th>Goal Completion</th>
-                <th>Avg Rating</th>
-                <th>Trend</th>
-              </tr>
-            </thead>
-            <tbody>
-              {deptData.map((d, i) => (
-                <tr key={i}>
-                  <td>
-                    <div className="perf-dept-cell">
-                      <div className="perf-dept-icon" style={{background: d.bg, color: d.color}}>
-                        <d.icon size={14} />
-                      </div>
-                      <span className="perf-dept-name">{d.name}</span>
-                    </div>
-                  </td>
-                  <td>{d.employees}</td>
-                  <td>
-                    <div className="perf-comp-bar-container">
-                      <span>{d.compPct}%</span>
-                      <div className="perf-comp-bar-bg">
-                        <div className="perf-comp-bar-fill" style={{width: `${d.compPct}%`, background: d.barColor}}></div>
-                      </div>
-                    </div>
-                  </td>
-                  <td>{d.goalComp}</td>
-                  <td>
-                    <div className="perf-rating-cell">
-                      {d.rating.toFixed(1)} <Star size={12} fill={d.barColor} color={d.barColor} />
-                    </div>
-                  </td>
-                  <td>
-                    <div className={`perf-trend-cell ${d.trend > 0 ? 'text-green' : 'text-red'}`}>
-                      {d.trend > 0 ? <TrendingUp size={14} /> : <TrendingDown size={14} />} 
-                      {Math.abs(d.trend)}%
-                    </div>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-
-        {/* Charts Container */}
-        <div className="perf-charts-container">
-          
-          <div className="perf-panel">
-            <div className="perf-panel-header">
-              <h3>Performance by Rating</h3>
-            </div>
-            <div className="perf-donut-container">
-              <div className="perf-donut-wrapper">
-                <svg viewBox="0 0 100 100" className="perf-donut">
-                  <circle cx="50" cy="50" r="40" fill="transparent" stroke="#f3f4f6" strokeWidth="15" />
-                  <circle cx="50" cy="50" r="40" fill="transparent" stroke="#ef4444" strokeWidth="15" strokeDasharray="251.2" strokeDashoffset="233.6" transform="rotate(-90 50 50)" />
-                  <circle cx="50" cy="50" r="40" fill="transparent" stroke="#f59e0b" strokeWidth="15" strokeDasharray="251.2" strokeDashoffset="201" transform="rotate(-64 50 50)" />
-                  <circle cx="50" cy="50" r="40" fill="transparent" stroke="#3b82f6" strokeWidth="15" strokeDasharray="251.2" strokeDashoffset="87.9" transform="rotate(7 50 50)" />
-                  <circle cx="50" cy="50" r="40" fill="transparent" stroke="#10b981" strokeWidth="15" strokeDasharray="251.2" strokeDashoffset="180.8" transform="rotate(169 50 50)" />
-                </svg>
-                <div className="perf-donut-center">
-                  <span className="perf-donut-val">312</span>
-                  <span className="perf-donut-lbl">Total Reviews</span>
-                </div>
-              </div>
-              <div className="perf-legend-right">
-                <div className="perf-legend-item"><span className="dot dot-green"></span> Excellent <small>(4.5 - 5)</small> <strong>28% (87)</strong></div>
-                <div className="perf-legend-item"><span className="dot dot-blue"></span> Good <small>(3.5 - 4.4)</small> <strong>45% (140)</strong></div>
-                <div className="perf-legend-item"><span className="dot dot-yellow"></span> Average <small>(2.5 - 3.4)</small> <strong>20% (62)</strong></div>
-                <div className="perf-legend-item"><span className="dot dot-red"></span> Below Average <small>(1 - 2.4)</small> <strong>7% (23)</strong></div>
-              </div>
-            </div>
-          </div>
-
-          <div className="perf-panel">
-            <div className="perf-panel-header">
-              <h3>Rating Distribution</h3>
-            </div>
-            <div className="perf-bar-chart">
-              <div className="perf-y-axis">
-                <span>40%</span><span>30%</span><span>20%</span><span>10%</span><span>0%</span>
-              </div>
-              <div className="perf-bars">
-                <div className="perf-bar-group">
-                  <span className="perf-bar-lbl">7%</span>
-                  <div className="perf-bar"><div className="perf-bar-fill bg-red" style={{height: '17.5%'}}></div></div>
-                  <span className="perf-x-lbl">1 - 2.4</span>
-                </div>
-                <div className="perf-bar-group">
-                  <span className="perf-bar-lbl">20%</span>
-                  <div className="perf-bar"><div className="perf-bar-fill bg-yellow" style={{height: '50%'}}></div></div>
-                  <span className="perf-x-lbl">2.5 - 3.4</span>
-                </div>
-                <div className="perf-bar-group">
-                  <span className="perf-bar-lbl">45%</span>
-                  <div className="perf-bar"><div className="perf-bar-fill bg-blue" style={{height: '100%'}}></div></div>
-                  <span className="perf-x-lbl">3.5 - 4.4</span>
-                </div>
-                <div className="perf-bar-group">
-                  <span className="perf-bar-lbl">28%</span>
-                  <div className="perf-bar"><div className="perf-bar-fill bg-green" style={{height: '70%'}}></div></div>
-                  <span className="perf-x-lbl">4.5 - 5</span>
-                </div>
-              </div>
-            </div>
-          </div>
-
-        </div>
-      </div>
-
-      {/* Bottom Row */}
-      <div className="perf-bottom-row">
-        
-        {/* Performance Insights */}
-        <div className="perf-panel col-span-2">
-          <div className="perf-panel-header">
-            <h3>Performance Insights</h3>
-          </div>
-          <div className="perf-insights-grid">
-            
-            <div className="perf-insight-card">
-              <div className="perf-insight-icon bg-green"><Award size={18} color="#10b981" /></div>
-              <div className="perf-insight-content">
-                <h4>Top Performing Department</h4>
-                <p><strong>Engineering</strong> is leading with <strong>81%</strong> completion and highest average rating <strong>4.2</strong></p>
-              </div>
-            </div>
-            
-            <div className="perf-insight-card">
-              <div className="perf-insight-icon bg-orange"><Target size={18} color="#f97316" /></div>
-              <div className="perf-insight-content">
-                <h4>Needs Attention</h4>
-                <p>Marketing department has <strong>24 overdue</strong> reviews and <strong>58%</strong> completion</p>
-              </div>
-            </div>
-
-            <div className="perf-insight-card">
-              <div className="perf-insight-icon bg-purple"><TrendingUp size={18} color="#8b5cf6" /></div>
-              <div className="perf-insight-content">
-                <h4>Improvement Trend</h4>
-                <p>Overall performance improved by <strong>8.4%</strong> compared to last quarter</p>
-              </div>
-            </div>
-
-          </div>
-        </div>
-
-        {/* Upcoming Reviews */}
-        <div className="perf-panel">
-          <div className="perf-panel-header">
-            <h3>Upcoming Reviews</h3>
-            <a href="#" className="perf-link">View All</a>
-          </div>
-          <div className="perf-upcoming-list">
-            {upcomingReviews.map((rev, idx) => (
-              <div className="perf-upcoming-item" key={idx}>
-                <div className="perf-upcoming-left">
-                  <div className="perf-upcoming-avatar" style={{backgroundColor: rev.bg, color: rev.color}}>{rev.id}</div>
+      {loading ? (
+        <div style={{ textAlign:'center', padding:'48px', color:'#94a3b8' }}>Loading performance data…</div>
+      ) : (
+        <>
+          <div className="perf-kpi-row" style={{ gridTemplateColumns: 'repeat(6, 1fr)' }}>
+            {kpis.map(k => (
+              <div key={k.label} className="perf-kpi-card" style={{ padding:'16px' }}>
+                <div className="perf-kpi-top">
+                  <div className="perf-kpi-icon" style={{ background: k.bg }}><k.icon size={18} color={k.color} /></div>
                   <div>
-                    <h4>{rev.title}</h4>
-                    <p>{rev.due}</p>
+                    <div className="perf-kpi-label">{k.label}</div>
+                    <div className="perf-kpi-value">{k.value}</div>
                   </div>
-                </div>
-                <div className="perf-upcoming-right">
-                  <strong>{rev.count}</strong>
-                  <span>Reviews</span>
                 </div>
               </div>
             ))}
           </div>
-        </div>
 
-      </div>
-      
+          {/* Tabs */}
+          <div style={{ display:'flex', gap:'4px', marginBottom:'20px', borderBottom:'1px solid #e5e7eb', paddingBottom:'12px', marginTop:'24px' }}>
+            {['overview', 'cycles', 'goals', 'reviews'].map(tab => (
+              <button key={tab} onClick={() => setActiveTab(tab)}
+                style={{ padding:'8px 18px', border:'none', borderRadius:'6px', cursor:'pointer', fontSize:'13px', fontWeight:600,
+                  background: activeTab === tab ? '#2563eb' : 'transparent',
+                  color: activeTab === tab ? '#fff' : '#64748b', textTransform:'capitalize' }}>
+                {tab === 'overview' ? '📊 Overview' : tab === 'cycles' ? '🔄 Review Cycles' : tab === 'goals' ? '🎯 Goals' : '⭐ Reviews'}
+              </button>
+            ))}
+          </div>
+
+          {/* Overview Tab — Dept Stats */}
+          {activeTab === 'overview' && (
+            <div className="perf-panel">
+              <div className="perf-panel-header"><h3>Department Performance Overview</h3></div>
+              {!stats?.deptStats?.length ? (
+                <div style={{ textAlign:'center', padding:'32px', color:'#94a3b8' }}>No performance data yet. Create review cycles and complete reviews to see stats here.</div>
+              ) : (
+                <table className="perf-table">
+                  <thead>
+                    <tr>
+                      <th>Department</th>
+                      <th>Employees</th>
+                      <th>Total Reviews</th>
+                      <th>Completed Reviews</th>
+                      <th>Avg Rating</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {stats.deptStats.map((d, i) => (
+                      <tr key={i}>
+                        <td><strong>{d.department}</strong></td>
+                        <td>{d.employees}</td>
+                        <td>{d.review_count || 0}</td>
+                        <td>
+                          <div style={{ display:'flex', alignItems:'center', gap:'8px' }}>
+                            <div style={{ flex:1, height:'6px', background:'#e5e7eb', borderRadius:'4px', overflow:'hidden' }}>
+                              <div style={{ height:'100%', width:`${d.review_count > 0 ? Math.round((d.completed_reviews / d.review_count) * 100) : 0}%`, background:'#2563eb', borderRadius:'4px' }} />
+                            </div>
+                            <span style={{ fontSize:'12px', color:'#64748b' }}>{d.completed_reviews || 0}/{d.review_count || 0}</span>
+                          </div>
+                        </td>
+                        <td>
+                          <div style={{ display:'flex', alignItems:'center', gap:'4px' }}>
+                            {d.avg_rating ? (
+                              <><strong>{parseFloat(d.avg_rating).toFixed(1)}</strong> <Star size={12} fill="#f59e0b" color="#f59e0b" /></>
+                            ) : <span style={{ color:'#94a3b8' }}>—</span>}
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </div>
+          )}
+
+          {/* Cycles Tab */}
+          {activeTab === 'cycles' && (
+            <div style={{ background:'#fff', border:'1px solid #e5e7eb', borderRadius:'12px', overflow:'hidden' }}>
+              <table style={{ width:'100%', borderCollapse:'collapse', fontSize:'13px' }}>
+                <thead>
+                  <tr style={{ background:'#f9fafb', borderBottom:'1px solid #e5e7eb' }}>
+                    {['Cycle Name', 'Type', 'Period', 'Reviews', 'Completed', 'Status'].map(h => (
+                      <th key={h} style={{ padding:'12px 16px', textAlign:'left', color:'#6b7280', fontWeight:600 }}>{h}</th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {cycles.length === 0 ? (
+                    <tr><td colSpan="6" style={{ textAlign:'center', padding:'48px', color:'#9ca3af' }}>No review cycles yet. Click "New Cycle" to create one.</td></tr>
+                  ) : cycles.map(c => (
+                    <tr key={c.id} style={{ borderBottom:'1px solid #f3f4f6' }}>
+                      <td style={{ padding:'12px 16px', fontWeight:600, color:'#0f172a' }}>{c.name}</td>
+                      <td style={{ padding:'12px 16px' }}><span style={{ padding:'3px 8px', background:'#f1f5f9', borderRadius:'4px', fontSize:'12px' }}>{c.cycle_type}</span></td>
+                      <td style={{ padding:'12px 16px', color:'#64748b' }}>{fmtDate(c.start_date)} – {fmtDate(c.end_date)}</td>
+                      <td style={{ padding:'12px 16px', textAlign:'center' }}>{c.review_count || 0}</td>
+                      <td style={{ padding:'12px 16px', textAlign:'center' }}>{c.completed_count || 0}</td>
+                      <td style={{ padding:'12px 16px' }}>
+                        <span style={{ padding:'4px 10px', borderRadius:'20px', fontSize:'12px', fontWeight:600,
+                          background: c.status === 'Active' ? '#dcfce7' : '#f1f5f9',
+                          color: c.status === 'Active' ? '#059669' : '#6b7280' }}>{c.status}</span>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          {/* Goals Tab */}
+          {activeTab === 'goals' && (
+            <div style={{ background:'#fff', border:'1px solid #e5e7eb', borderRadius:'12px', overflow:'hidden' }}>
+              <table style={{ width:'100%', borderCollapse:'collapse', fontSize:'13px' }}>
+                <thead>
+                  <tr style={{ background:'#f9fafb', borderBottom:'1px solid #e5e7eb' }}>
+                    {['Employee', 'Goal', 'Target', 'Progress', 'Due Date', 'Status', 'Update'].map(h => (
+                      <th key={h} style={{ padding:'12px 16px', textAlign:'left', color:'#6b7280', fontWeight:600 }}>{h}</th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {goals.length === 0 ? (
+                    <tr><td colSpan="7" style={{ textAlign:'center', padding:'48px', color:'#9ca3af' }}>No goals set yet. Click "Set Goal" to assign goals to employees.</td></tr>
+                  ) : goals.map(g => (
+                    <tr key={g.id} style={{ borderBottom:'1px solid #f3f4f6' }}>
+                      <td style={{ padding:'12px 16px' }}>
+                        <div style={{ fontWeight:600, color:'#0f172a' }}>{g.first_name} {g.last_name}</div>
+                        <div style={{ fontSize:'11px', color:'#94a3b8' }}>{g.department_name || ''}</div>
+                      </td>
+                      <td style={{ padding:'12px 16px', fontWeight:500, color:'#0f172a' }}>{g.title}</td>
+                      <td style={{ padding:'12px 16px', color:'#64748b' }}>{g.target_value ? `${g.target_value} ${g.unit || ''}` : '—'}</td>
+                      <td style={{ padding:'12px 16px', minWidth:'120px' }}>
+                        <div style={{ display:'flex', alignItems:'center', gap:'8px' }}>
+                          <div style={{ flex:1, height:'6px', background:'#e5e7eb', borderRadius:'4px', overflow:'hidden' }}>
+                            <div style={{ height:'100%', width:`${g.progress || 0}%`,
+                              background: g.progress >= 100 ? '#059669' : g.progress > 50 ? '#f59e0b' : '#2563eb',
+                              borderRadius:'4px' }} />
+                          </div>
+                          <span style={{ fontSize:'12px', color:'#64748b', minWidth:'32px' }}>{g.progress || 0}%</span>
+                        </div>
+                      </td>
+                      <td style={{ padding:'12px 16px', color:'#64748b' }}>{fmtDate(g.due_date)}</td>
+                      <td style={{ padding:'12px 16px' }}>
+                        <span style={{ padding:'4px 10px', borderRadius:'20px', fontSize:'12px', fontWeight:600,
+                          background: g.status === 'Completed' ? '#dcfce7' : g.status === 'Active' ? '#eff6ff' : '#f1f5f9',
+                          color: g.status === 'Completed' ? '#059669' : g.status === 'Active' ? '#2563eb' : '#6b7280' }}>{g.status}</span>
+                      </td>
+                      <td style={{ padding:'12px 16px' }}>
+                        <input type="range" min={0} max={100} value={g.progress || 0}
+                          onChange={e => handleUpdateGoalProgress(g.id, parseInt(e.target.value))}
+                          style={{ width:'80px', cursor:'pointer' }} />
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          {/* Reviews Tab */}
+          {activeTab === 'reviews' && (
+            <div style={{ background:'#fff', border:'1px solid #e5e7eb', borderRadius:'12px', overflow:'hidden' }}>
+              <table style={{ width:'100%', borderCollapse:'collapse', fontSize:'13px' }}>
+                <thead>
+                  <tr style={{ background:'#f9fafb', borderBottom:'1px solid #e5e7eb' }}>
+                    {['Employee', 'Reviewer', 'Cycle', 'Type', 'Due Date', 'Rating', 'Status'].map(h => (
+                      <th key={h} style={{ padding:'12px 16px', textAlign:'left', color:'#6b7280', fontWeight:600 }}>{h}</th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {reviews.length === 0 ? (
+                    <tr><td colSpan="7" style={{ textAlign:'center', padding:'48px', color:'#9ca3af' }}>No performance reviews yet.</td></tr>
+                  ) : reviews.map(r => (
+                    <tr key={r.id} style={{ borderBottom:'1px solid #f3f4f6' }}>
+                      <td style={{ padding:'12px 16px', fontWeight:600, color:'#0f172a' }}>{r.employee_first} {r.employee_last}</td>
+                      <td style={{ padding:'12px 16px', color:'#64748b' }}>{r.reviewer_first} {r.reviewer_last}</td>
+                      <td style={{ padding:'12px 16px', color:'#64748b' }}>{r.cycle_name || '—'}</td>
+                      <td style={{ padding:'12px 16px' }}><span style={{ padding:'3px 8px', background:'#f1f5f9', borderRadius:'4px', fontSize:'12px' }}>{r.review_type}</span></td>
+                      <td style={{ padding:'12px 16px', color:'#64748b' }}>{fmtDate(r.due_date)}</td>
+                      <td style={{ padding:'12px 16px' }}>
+                        {r.overall_rating ? (
+                          <div style={{ display:'flex', alignItems:'center', gap:'4px' }}>
+                            <strong>{parseFloat(r.overall_rating).toFixed(1)}</strong>
+                            <Star size={12} fill="#f59e0b" color="#f59e0b" />
+                          </div>
+                        ) : <span style={{ color:'#94a3b8' }}>Pending</span>}
+                      </td>
+                      <td style={{ padding:'12px 16px' }}>
+                        <span style={{ padding:'4px 10px', borderRadius:'20px', fontSize:'12px', fontWeight:600,
+                          background: r.status === 'Completed' ? '#dcfce7' : '#fef3c7',
+                          color: r.status === 'Completed' ? '#059669' : '#d97706' }}>{r.status}</span>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </>
+      )}
     </div>
   );
 };

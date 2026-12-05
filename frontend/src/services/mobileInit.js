@@ -9,7 +9,12 @@ import { Keyboard, KeyboardResize } from '@capacitor/keyboard';
  * Gracefully no-ops in standard web browsers.
  */
 export const initMobileApp = async () => {
-  if (!Capacitor.isNativePlatform()) {
+  const isNative = Capacitor.isNativePlatform();
+  if (isNative) {
+    try {
+      localStorage.setItem('jmk_app_mode', 'true');
+    } catch (e) {}
+  } else {
     return;
   }
 

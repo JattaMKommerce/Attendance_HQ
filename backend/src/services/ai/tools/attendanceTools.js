@@ -6,6 +6,7 @@
  */
 
 const db = require('../../../config/db');
+const { istDateOf } = require('../../../utils/istTime');
 const attendanceService = require('../../attendanceService');
 
 /**
@@ -69,7 +70,7 @@ async function getMyAttendance(organizationId, userContext, dateObj = {}) {
  * Unified Attendance Tool for Admin: handles absent today, on leave today, department attendance, or overall overview
  */
 async function getAttendance(organizationId, params = {}, resolvedData = {}) {
-  const dateStr = resolvedData.dates?.date || new Date().toISOString().split('T')[0];
+  const dateStr = resolvedData.dates?.date || istDateOf();
 
   // 1. Department specific attendance
   if (resolvedData.department) {
@@ -117,7 +118,7 @@ async function getAttendance(organizationId, params = {}, resolvedData = {}) {
 /**
  * Show employees absent today (Admin/Manager)
  */
-async function getAbsentToday(organizationId, dateStr = new Date().toISOString().split('T')[0]) {
+async function getAbsentToday(organizationId, dateStr = istDateOf()) {
   const [allEmps] = await db.query(
     `SELECT e.id, e.employee_code, e.first_name, e.last_name, 
             d.name as department_name, des.name as designation_name
@@ -137,7 +138,7 @@ async function getAbsentToday(organizationId, dateStr = new Date().toISOString()
   const presentSet = new Set(presentRecords.map(r => r.employee_id));
   const absentEmps = allEmps.filter(e => !presentSet.has(e.id));
 
-  const isToday = dateStr === new Date().toISOString().split('T')[0];
+  const isToday = dateStr === istDateOf();
   const dateLabel = isToday ? `today (${dateStr})` : `on ${dateStr}`;
 
   if (absentEmps.length === 0) {
@@ -162,7 +163,7 @@ async function getAbsentToday(organizationId, dateStr = new Date().toISOString()
 /**
  * Show attendance for a specific department (Admin/Manager)
  */
-async function getDepartmentAttendance(organizationId, department, dateStr = new Date().toISOString().split('T')[0]) {
+async function getDepartmentAttendance(organizationId, department, dateStr = istDateOf()) {
   const [records] = await db.query(
     `SELECT e.employee_code, e.first_name, e.last_name,
             COALESCE(a.status, 'absent') as attendance_status,
@@ -214,7 +215,7 @@ async function checkIn(organizationId, userContext) {
     return { success: false, message: 'No employee record is linked to your account.' };
   }
 
-  const today = new Date().toISOString().split('T')[0];
+  const today = istDateOf();
   const now = new Date().toTimeString().split(' ')[0];
 
   const [existing] = await db.query(
@@ -255,7 +256,7 @@ async function checkOut(organizationId, userContext) {
     return { success: false, message: 'No employee record is linked to your account.' };
   }
 
-  const today = new Date().toISOString().split('T')[0];
+  const today = istDateOf();
   const now = new Date().toTimeString().split(' ')[0];
 
   const [existing] = await db.query(

@@ -59,7 +59,16 @@ if (process.env.DB_SSL === 'true' || (process.env.NODE_ENV === 'production' && p
 const pool = mysql.createPool(poolConfig);
 
 // Pool connection event error handling for reconnect-safe behavior
+// The driver turns DATETIME/TIMESTAMP values into JS dates using `timezone`; the MySQL session must use
+// the same zone, or NOW()/CURRENT_TIMESTAMP values come back shifted (a server on IST was 5.5 h off).
+// Commands on a connection run in order, so this runs before any query that uses the connection.
+const sessionZone = poolConfig.timezone === 'Z' ? '+00:00' : poolConfig.timezone;
 pool.on('connection', (connection) => {
+  if (/^[+-]\d{2}:\d{2}$/.test(sessionZone)) {
+    connection.query('SET time_zone = ?', [sessionZone], (err) => {
+      if (err) console.error('[MySQL] Could not set session time zone:', err.message);
+    });
+  }
   connection.on('error', (err) => {
     console.error('[MySQL Connection Error]:', err.code || err.message);
     if (err.code === 'PROTOCOL_CONNECTION_LOST') {

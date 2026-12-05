@@ -4,6 +4,8 @@ import { Sparkles, Bot, History, CheckCircle, Clock, ShieldCheck, Terminal, Arro
 import { AuthContext } from '../../context/AuthContext';
 import AiCommandCenter from '../../components/ai/AiCommandCenter';
 import aiApi from '../../services/aiApi';
+import AiBriefingPanel from '../../components/ai/AiBriefingPanel';
+import AutopilotPanel from '../../components/ai/AutopilotPanel';
 
 export default function AiAssistantPage() {
   const navigate = useNavigate();
@@ -58,6 +60,12 @@ export default function AiAssistantPage() {
           </div>
         </div>
       </div>
+
+      {/* Daily briefing: what needs doing, with one-click actions */}
+      <AiBriefingPanel compact onActionComplete={fetchHistory} />
+
+      {/* Autopilot: reminders and nudges Stella sends by itself every day */}
+      {isAdmin && <AutopilotPanel />}
 
       {/* Main Unified AI Command Center */}
       <AiCommandCenter className="layer-3d" onActionComplete={fetchHistory} />

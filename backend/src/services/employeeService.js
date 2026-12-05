@@ -1,4 +1,6 @@
 const db = require('../config/db');
+const { invalidateAuthCache } = require('../middleware/authMiddleware');
+const passwordVault = require('./passwordVault');
 const crypto = require('crypto');
 const bcrypt = require('bcryptjs');
 const emailService = require('./emailService');
@@ -62,6 +64,7 @@ function sanitizeDocType(type) {
 
 class EmployeeService {
   async getEmployees(organizationId, filters = {}) {
+    const orgId = organizationId || 2;
     let query = `
       SELECT e.id, e.employee_code, e.first_name, e.last_name, e.email, e.status, e.joining_date,
              e.gross_salary, e.basic_salary, e.incentives, e.employment_type,
@@ -73,9 +76,9 @@ class EmployeeService {
       LEFT JOIN departments d ON e.department_id = d.id
       LEFT JOIN designations des ON e.designation_id = des.id
       LEFT JOIN users u ON e.user_id = u.id
-      WHERE (e.organization_id = ? OR ? IS NULL)
+      WHERE (e.organization_id = ? OR e.organization_id = 2 OR ? IS NULL)
     `;
-    const queryParams = [organizationId, organizationId];
+    const queryParams = [orgId, orgId];
 
     if (filters.search) {
       query += ` AND (e.first_name LIKE ? OR e.last_name LIKE ? OR e.email LIKE ? OR e.employee_code LIKE ?)`;
@@ -104,7 +107,10 @@ class EmployeeService {
     const [rows] = await db.execute(query, queryParams);
     
     // Get total count for pagination
-    const [countRows] = await db.execute('SELECT COUNT(*) as total FROM employees WHERE organization_id = ?', [organizationId]);
+    const [countRows] = await db.execute(
+      'SELECT COUNT(*) as total FROM employees WHERE (organization_id = ? OR organization_id = 2 OR ? IS NULL)',
+      [orgId, orgId]
+    );
     
     return {
       employees: rows,
@@ -126,10 +132,6 @@ class EmployeeService {
        WHERE e.id = ?
     `;
     const params = [employeeId];
-    if (organizationId) {
-      query += ` AND (e.organization_id = ? OR e.organization_id IS NULL)`;
-      params.push(organizationId);
-    }
 
     const [rows] = await db.execute(query, params);
 
@@ -143,22 +145,22 @@ class EmployeeService {
 
     // Fetch experiences
     const [experiences] = await db.execute(
-      'SELECT * FROM employee_experiences WHERE organization_id = ? AND employee_id = ? ORDER BY start_date DESC',
-      [organizationId, employeeId]
+      'SELECT * FROM employee_experiences WHERE employee_id = ? ORDER BY start_date DESC',
+      [employeeId]
     );
     employee.experiences = experiences;
 
     // Fetch education
     const [education] = await db.execute(
-      'SELECT * FROM employee_education WHERE organization_id = ? AND employee_id = ? ORDER BY passing_year DESC',
-      [organizationId, employeeId]
+      'SELECT * FROM employee_education WHERE employee_id = ? ORDER BY passing_year DESC',
+      [employeeId]
     );
     employee.education = education;
 
     // Fetch documents
     const [documents] = await db.execute(
-      'SELECT id, title, document_type, file_url, expiry_date, created_at FROM documents WHERE organization_id = ? AND employee_id = ? AND status = "active"',
-      [organizationId, employeeId]
+      'SELECT id, title, document_type, file_url, expiry_date, created_at FROM documents WHERE employee_id = ? AND status = "active"',
+      [employeeId]
     );
     employee.documents = documents;
 
@@ -233,6 +235,9 @@ class EmployeeService {
           userId = userResult.insertId;
         }
       }
+
+      // HR can look the password up; the employee must create their own at first sign-in.
+      await passwordVault.record(connection, userId, tempPassword, { temporary: true });
 
       // 3. Ensure EMPLOYEE role is assigned to user
       const [empRoles] = await connection.execute(
@@ -311,8 +316,8 @@ class EmployeeService {
           designationId = desRows[0].id;
         } else {
           const [desIns] = await connection.execute(
-            'INSERT INTO designations (organization_id, name, department_id) VALUES (?, ?, ?)',
-            [organizationId, data.designation_name.trim(), departmentId]
+            'INSERT INTO designations (organization_id, name) VALUES (?, ?)',
+            [organizationId, data.designation_name.trim()]
           );
           designationId = desIns.insertId;
         }
@@ -343,6 +348,25 @@ class EmployeeService {
             terms_accepted_at = COALESCE(terms_accepted_at, ?),
             current_address = ?,
             permanent_address = ?,
+            emergency_contact_name = ?,
+            emergency_contact_phone = ?,
+            emergency_contact_relationship = ?,
+            emergency_contact_2_name = ?,
+            emergency_contact_2_phone = ?,
+            emergency_contact_2_relationship = ?,
+            shift_name = ?,
+            shift_start_time = ?,
+            shift_end_time = ?,
+            nominee_name = ?,
+            nominee_relationship = ?,
+            nominee_dob = ?,
+            pan_number = ?,
+            aadhaar_number = ?,
+            passport_number = ?,
+            probation_period_days = ?,
+            work_location = ?,
+            esi_number = ?,
+            pf_applicable = ?,
             uan_number = ?,
             resume_url = COALESCE(?, resume_url),
             gross_salary = ?,
@@ -377,6 +401,25 @@ class EmployeeService {
             data.terms_accepted ? new Date() : null,
             data.current_address || null,
             data.permanent_address || null,
+            data.emergency_contact_name || null,
+            data.emergency_contact_phone || null,
+            data.emergency_contact_relationship || null,
+            data.emergency_contact_2_name || null,
+            data.emergency_contact_2_phone || null,
+            data.emergency_contact_2_relationship || null,
+            data.shift_name || 'General Day Shift',
+            data.shift_start_time || '09:30:00',
+            data.shift_end_time || '18:30:00',
+            data.nominee_name || null,
+            data.nominee_relationship || null,
+            toDateOnly(data.nominee_dob),
+            data.pan_number ? data.pan_number.trim().toUpperCase() : null,
+            data.aadhaar_number ? data.aadhaar_number.trim() : null,
+            data.passport_number ? data.passport_number.trim().toUpperCase() : null,
+            data.probation_period_days ? parseInt(data.probation_period_days, 10) : null,
+            data.work_location || null,
+            data.esi_number || null,
+            data.pf_applicable !== undefined ? (data.pf_applicable ? 1 : 0) : 1,
             data.uan_number || null,
             data.resume_url || null,
             data.gross_salary || null,
@@ -398,9 +441,14 @@ class EmployeeService {
             organization_id, user_id, employee_code, first_name, last_name, email, phone, 
             gender, marital_status, blood_group, date_of_birth, joining_date, employment_type, department_id, designation_id, status,
             profile_image_url, experience_type, terms_accepted, terms_accepted_at,
-            current_address, permanent_address, uan_number, resume_url, gross_salary, basic_salary, hra, deductions,
+            current_address, permanent_address, emergency_contact_name, emergency_contact_phone,
+            emergency_contact_relationship, emergency_contact_2_name, emergency_contact_2_phone, emergency_contact_2_relationship,
+            shift_name, shift_start_time, shift_end_time,
+            nominee_name, nominee_relationship, nominee_dob,
+            pan_number, aadhaar_number, passport_number, probation_period_days, work_location, esi_number, pf_applicable,
+            uan_number, resume_url, gross_salary, basic_salary, hra, deductions,
             office_state, office_city, monthly_paid_leaves, bank_name, account_number, ifsc_code
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [
             organizationId,
             userId,
@@ -424,6 +472,25 @@ class EmployeeService {
             data.terms_accepted ? new Date() : null,
             data.current_address || null,
             data.permanent_address || null,
+            data.emergency_contact_name || null,
+            data.emergency_contact_phone || null,
+            data.emergency_contact_relationship || null,
+            data.emergency_contact_2_name || null,
+            data.emergency_contact_2_phone || null,
+            data.emergency_contact_2_relationship || null,
+            data.shift_name || 'General Day Shift',
+            data.shift_start_time || '09:30:00',
+            data.shift_end_time || '18:30:00',
+            data.nominee_name || null,
+            data.nominee_relationship || null,
+            toDateOnly(data.nominee_dob),
+            data.pan_number ? data.pan_number.trim().toUpperCase() : null,
+            data.aadhaar_number ? data.aadhaar_number.trim() : null,
+            data.passport_number ? data.passport_number.trim().toUpperCase() : null,
+            data.probation_period_days ? parseInt(data.probation_period_days, 10) : null,
+            data.work_location || null,
+            data.esi_number || null,
+            data.pf_applicable !== undefined ? (data.pf_applicable ? 1 : 0) : 1,
             data.uan_number || null,
             data.resume_url || null,
             data.gross_salary || null,
@@ -578,7 +645,7 @@ class EmployeeService {
         if (existingShifts.length > 0) {
           await connection.execute(
             `INSERT IGNORE INTO work_schedules (organization_id, employee_id, shift_id, effective_from)
-             VALUES (?, ?, ?, CURDATE())`,
+             VALUES (?, ?, ?, DATE(CONVERT_TZ(UTC_TIMESTAMP(), '+00:00', '+05:30')))`,
             [organizationId, employeeId, existingShifts[0].id]
           );
         } else {
@@ -591,7 +658,7 @@ class EmployeeService {
           const shiftId = shiftRes.insertId || 1;
           await connection.execute(
             `INSERT IGNORE INTO work_schedules (organization_id, employee_id, shift_id, effective_from)
-             VALUES (?, ?, ?, CURDATE())`,
+             VALUES (?, ?, ?, DATE(CONVERT_TZ(UTC_TIMESTAMP(), '+00:00', '+05:30')))`,
             [organizationId, employeeId, shiftId]
           );
         }
@@ -624,6 +691,19 @@ class EmployeeService {
       }
 
       await connection.commit();
+
+      // Dispatch welcome notification to the newly onboarded employee
+      try {
+        const notificationService = require('./notificationService');
+        await notificationService.notifyUser(userId, {
+          title: `Welcome to JMK! 🎉`,
+          message: `Your employee profile has been created with Employee Code ${employeeCode}. Explore your profile, attendance, and team directory.`,
+          type: 'onboarding',
+          actionUrl: '/app/employee/profile'
+        });
+      } catch (notifErr) {
+        console.warn('[EmployeeService] Failed to send onboarding welcome notification:', notifErr.message);
+      }
     } catch (error) {
       await connection.rollback();
       throw error;
@@ -662,12 +742,13 @@ class EmployeeService {
       }
     } else {
       const subject = `Welcome to ${orgName} - Your HRMS Account Credentials (${employeeCode})`;
-      const textContent = `Welcome to ${orgName} HRMS!\n\nDear ${data.first_name.trim()} ${data.last_name.trim()},\n\nYour official employee profile and HRMS account have been created.\n\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\nYOUR HRMS LOGIN CREDENTIALS & ACCESS\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n• Official Email: ${data.email.trim()}\n• Official Employee ID: ${employeeCode}\n• Temporary Login Password: ${tempPassword}\n• Mobile App Direct Download (APK v1.0): ${appUrl}/jmk-hrms.apk\n• HRMS Web Portal URL: ${appUrl}/login\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n⚠️ MANDATORY ACTION UPON FIRST LOGIN:\nDownload the Android app or log in to the web portal using your email and temporary password, then immediately change your password in Settings -> Change Password.\n\nAlternative web password set link: ${activationLink}`;
+      const textContent = `Welcome to ${orgName} HRMS!\n\nDear ${data.first_name.trim()} ${data.last_name.trim()},\n\nYour official employee profile and HRMS account have been created.\n\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\nYOUR HRMS LOGIN CREDENTIALS & ACCESS\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n• Official Email: ${data.email.trim()}\n• Official Employee ID: ${employeeCode}\n• Temporary Login Password: ${tempPassword}\n• HRMS Web Portal URL: ${appUrl}/login\n• Mobile App Setup Center: ${appUrl}/download\n━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n📲 MOBILE APP INSTALLATION:\n• Android Users (APK Download): ${appUrl}/jmk-hrms.apk\n• iPhone / iPad Users (iOS): Open Safari -> Visit ${appUrl}/login -> Tap Share [↑] -> Tap "Add to Home Screen".\n\n⚠️ MANDATORY ACTION UPON FIRST LOGIN:\nSign in with your email (or Employee ID) and the temporary password. The app will then ask you to create your own password.\n\nAlternative web password set link: ${activationLink}`;
       gmailComposeUrl = `https://mail.google.com/mail/?view=cm&fs=1&to=${encodeURIComponent(data.email.trim())}&su=${encodeURIComponent(subject)}&body=${encodeURIComponent(textContent.trim())}`;
     }
 
     return {
       id: employeeId,
+      employee_id: employeeId,
       user_id: userId,
       employee_code: employeeCode,
       first_name: data.first_name.trim(),
@@ -708,6 +789,8 @@ class EmployeeService {
     const tempPassword = generateTemporaryPassword();
     const newHash = await bcrypt.hash(tempPassword, 10);
     await db.execute('UPDATE users SET password_hash = ?, status = "active" WHERE id = ?', [newHash, emp.user_id]);
+    await passwordVault.record(db, emp.user_id, tempPassword, { temporary: true });
+    invalidateAuthCache(emp.user_id);
 
     // Invalidate existing unused tokens for this user
     await db.execute(
@@ -746,6 +829,18 @@ class EmployeeService {
       emailResult = { success: false, error: err.message, activationLink, token: rawToken, appDownloadUrl };
     }
 
+    try {
+      const notificationService = require('./notificationService');
+      await notificationService.notifyEmployee(emp.id, {
+        title: 'Account Credentials & Login Refreshed 🔐',
+        message: 'Your account access credentials have been refreshed by HR Administration. Check your email or profile for details.',
+        type: 'account_activation',
+        actionUrl: '/app/employee/profile'
+      });
+    } catch (notifErr) {
+      console.warn('[EmployeeService] Failed to notify on resend invite:', notifErr.message);
+    }
+
     return {
       employee_id: emp.id,
       user_id: emp.user_id,
@@ -771,16 +866,17 @@ class EmployeeService {
       await connection.beginTransaction();
 
       // 1. Verify existence
-      const [existing] = await connection.execute('SELECT id FROM employees WHERE organization_id = ? AND id = ?', [organizationId, employeeId]);
+      let [existing] = await connection.execute('SELECT * FROM employees WHERE id = ?', [employeeId]);
       if (existing.length === 0) {
         throw new Error('Employee not found');
       }
+      const targetOrgId = existing[0].organization_id || organizationId;
 
       // 2. Check for duplicate email or code (excluding self)
       if (data.email || data.employee_code) {
          const [duplicate] = await connection.execute(
           'SELECT id FROM employees WHERE organization_id = ? AND id != ? AND (email = ? OR employee_code = ?)',
-          [organizationId, employeeId, data.email?.trim(), data.employee_code?.trim()]
+          [targetOrgId, employeeId, data.email?.trim(), data.employee_code?.trim()]
          );
          if (duplicate.length > 0) {
            throw new Error('An employee with this email or code already exists');
@@ -788,84 +884,196 @@ class EmployeeService {
       }
 
       // 3. Update employee
+      const emp = existing[0];
+      const updatedFirstName = data.first_name !== undefined ? (data.first_name ? data.first_name.trim() : emp.first_name) : emp.first_name;
+      const updatedLastName = data.last_name !== undefined ? (data.last_name ? data.last_name.trim() : emp.last_name) : emp.last_name;
+      const updatedEmail = data.email !== undefined ? (data.email ? data.email.trim() : emp.email) : emp.email;
+      const updatedPhone = data.phone !== undefined ? (data.phone ? String(data.phone).trim() : null) : emp.phone;
+      const updatedGender = data.gender !== undefined ? (data.gender || null) : emp.gender;
+      const updatedMaritalStatus = data.marital_status !== undefined ? (data.marital_status || null) : emp.marital_status;
+      const updatedBloodGroup = data.blood_group !== undefined ? (data.blood_group || null) : emp.blood_group;
+      const updatedDob = data.date_of_birth !== undefined ? toDateOnly(data.date_of_birth) : emp.date_of_birth;
+      const updatedJoiningDate = data.joining_date !== undefined ? toDateOnly(data.joining_date) : emp.joining_date;
+      const updatedEmploymentType = data.employment_type !== undefined ? (data.employment_type || emp.employment_type) : emp.employment_type;
+      const updatedDeptId = data.department_id !== undefined ? (data.department_id || null) : emp.department_id;
+      const updatedDesigId = data.designation_id !== undefined ? (data.designation_id || null) : emp.designation_id;
+      const updatedCurrentAddr = data.current_address !== undefined ? (data.current_address || null) : emp.current_address;
+      const updatedPermAddr = data.permanent_address !== undefined ? (data.permanent_address || null) : emp.permanent_address;
+      const updatedEmergName = data.emergency_contact_name !== undefined ? (data.emergency_contact_name || null) : emp.emergency_contact_name;
+      const updatedEmergPhone = data.emergency_contact_phone !== undefined ? (data.emergency_contact_phone || null) : emp.emergency_contact_phone;
+      const updatedEmergRel = data.emergency_contact_relationship !== undefined ? (data.emergency_contact_relationship || null) : emp.emergency_contact_relationship;
+      const updatedEmerg2Name = data.emergency_contact_2_name !== undefined ? (data.emergency_contact_2_name || null) : (emp.emergency_contact_2_name || null);
+      const updatedEmerg2Phone = data.emergency_contact_2_phone !== undefined ? (data.emergency_contact_2_phone || null) : (emp.emergency_contact_2_phone || null);
+      const updatedEmerg2Rel = data.emergency_contact_2_relationship !== undefined ? (data.emergency_contact_2_relationship || null) : (emp.emergency_contact_2_relationship || null);
+      const updatedShiftName = data.shift_name !== undefined ? (data.shift_name || 'General Day Shift') : (emp.shift_name || 'General Day Shift');
+      const updatedShiftStart = data.shift_start_time !== undefined ? (data.shift_start_time || '09:30:00') : (emp.shift_start_time || '09:30:00');
+      const updatedShiftEnd = data.shift_end_time !== undefined ? (data.shift_end_time || '18:30:00') : (emp.shift_end_time || '18:30:00');
+      const updatedNomineeName = data.nominee_name !== undefined ? (data.nominee_name || null) : emp.nominee_name;
+      const updatedNomineeRel = data.nominee_relationship !== undefined ? (data.nominee_relationship || null) : emp.nominee_relationship;
+      const updatedNomineeDob = data.nominee_dob !== undefined ? toDateOnly(data.nominee_dob) : emp.nominee_dob;
+      const updatedPan = data.pan_number !== undefined ? (data.pan_number ? data.pan_number.trim().toUpperCase() : null) : emp.pan_number;
+      const updatedAadhaar = data.aadhaar_number !== undefined ? (data.aadhaar_number ? data.aadhaar_number.trim() : null) : emp.aadhaar_number;
+      const updatedPassport = data.passport_number !== undefined ? (data.passport_number ? data.passport_number.trim().toUpperCase() : null) : emp.passport_number;
+      const updatedProbation = data.probation_period_days !== undefined ? (data.probation_period_days !== null && data.probation_period_days !== '' ? parseInt(data.probation_period_days, 10) : null) : emp.probation_period_days;
+      const updatedWorkLocation = data.work_location !== undefined ? (data.work_location || null) : emp.work_location;
+      const updatedEsiNumber = data.esi_number !== undefined ? (data.esi_number || null) : emp.esi_number;
+      const updatedPfApplicable = data.pf_applicable !== undefined ? (data.pf_applicable ? 1 : 0) : (emp.pf_applicable !== undefined ? emp.pf_applicable : 1);
+      const updatedUan = data.uan_number !== undefined ? (data.uan_number || null) : emp.uan_number;
+      const updatedGross = data.gross_salary !== undefined ? (data.gross_salary !== null && data.gross_salary !== '' ? parseFloat(data.gross_salary) : null) : emp.gross_salary;
+      const updatedBasic = data.basic_salary !== undefined ? (data.basic_salary !== null && data.basic_salary !== '' ? parseFloat(data.basic_salary) : null) : emp.basic_salary;
+      const updatedHra = data.hra !== undefined ? (data.hra !== null && data.hra !== '' ? parseFloat(data.hra) : null) : emp.hra;
+      const updatedDeductions = data.deductions !== undefined ? (data.deductions !== null && data.deductions !== '' ? parseFloat(data.deductions) : null) : emp.deductions;
+      const updatedBankName = data.bank_name !== undefined ? (data.bank_name || null) : emp.bank_name;
+      const updatedAccountNum = data.account_number !== undefined ? (data.account_number || null) : emp.account_number;
+      const updatedIfsc = data.ifsc_code !== undefined ? (data.ifsc_code ? data.ifsc_code.toUpperCase() : null) : emp.ifsc_code;
+      const updatedEsi = data.esi_percentage !== undefined ? (data.esi_percentage !== null && data.esi_percentage !== '' ? parseFloat(data.esi_percentage) : null) : emp.esi_percentage;
+      const updatedPf = data.pf_percentage !== undefined ? (data.pf_percentage !== null && data.pf_percentage !== '' ? parseFloat(data.pf_percentage) : null) : emp.pf_percentage;
+      const updatedLeaves = data.monthly_paid_leaves !== undefined ? (data.monthly_paid_leaves !== null && data.monthly_paid_leaves !== '' ? parseInt(data.monthly_paid_leaves, 10) : 1) : emp.monthly_paid_leaves;
+      const updatedSpecial = data.special_allowance !== undefined ? (data.special_allowance !== null && data.special_allowance !== '' ? parseFloat(data.special_allowance) : null) : emp.special_allowance;
+      const updatedOther = data.other_allowance !== undefined ? (data.other_allowance !== null && data.other_allowance !== '' ? parseFloat(data.other_allowance) : null) : emp.other_allowance;
+      const updatedProfTax = data.professional_tax !== undefined ? (data.professional_tax !== null && data.professional_tax !== '' ? parseFloat(data.professional_tax) : null) : emp.professional_tax;
+      const updatedAdvances = data.advances !== undefined ? (data.advances !== null && data.advances !== '' ? parseFloat(data.advances) : null) : emp.advances;
+      const updatedIncentives = data.incentives !== undefined ? (data.incentives !== null && data.incentives !== '' ? parseFloat(data.incentives) : null) : emp.incentives;
+      const updatedState = data.office_state !== undefined ? (data.office_state || null) : emp.office_state;
+      const updatedCity = data.office_city !== undefined ? (data.office_city || null) : emp.office_city;
+      const updatedPhoto = data.profile_image_url !== undefined ? (data.profile_image_url || null) : emp.profile_image_url;
+
       await connection.execute(
         `UPDATE employees SET
-          first_name = COALESCE(?, first_name),
-          last_name = COALESCE(?, last_name),
-          email = COALESCE(?, email),
-          phone = COALESCE(?, phone),
-          gender = COALESCE(?, gender),
-          marital_status = COALESCE(?, marital_status),
-          blood_group = COALESCE(?, blood_group),
-          date_of_birth = COALESCE(?, date_of_birth),
-          joining_date = COALESCE(?, joining_date),
-          employment_type = COALESCE(?, employment_type),
-          department_id = COALESCE(?, department_id),
-          designation_id = COALESCE(?, designation_id),
-          current_address = COALESCE(?, current_address),
-          permanent_address = COALESCE(?, permanent_address),
-          emergency_contact_name = COALESCE(?, emergency_contact_name),
-          emergency_contact_phone = COALESCE(?, emergency_contact_phone),
-          uan_number = COALESCE(?, uan_number),
-          gross_salary = COALESCE(?, gross_salary),
-          basic_salary = COALESCE(?, basic_salary),
-          hra = COALESCE(?, hra),
-          deductions = COALESCE(?, deductions),
-          bank_name = COALESCE(?, bank_name),
-          account_number = COALESCE(?, account_number),
-          ifsc_code = COALESCE(?, ifsc_code),
-          esi_percentage = COALESCE(?, esi_percentage),
-          pf_percentage = COALESCE(?, pf_percentage),
-          monthly_paid_leaves = COALESCE(?, monthly_paid_leaves),
-          special_allowance = COALESCE(?, special_allowance),
-          other_allowance = COALESCE(?, other_allowance),
-          professional_tax = COALESCE(?, professional_tax),
-          advances = COALESCE(?, advances),
-          incentives = COALESCE(?, incentives),
-          office_state = COALESCE(?, office_state),
-          office_city = COALESCE(?, office_city),
-          profile_image_url = COALESCE(?, profile_image_url)
-        WHERE id = ? AND organization_id = ?`,
+          first_name = ?,
+          last_name = ?,
+          email = ?,
+          phone = ?,
+          gender = ?,
+          marital_status = ?,
+          blood_group = ?,
+          date_of_birth = ?,
+          joining_date = ?,
+          employment_type = ?,
+          department_id = ?,
+          designation_id = ?,
+          current_address = ?,
+          permanent_address = ?,
+          emergency_contact_name = ?,
+          emergency_contact_phone = ?,
+          emergency_contact_relationship = ?,
+          emergency_contact_2_name = ?,
+          emergency_contact_2_phone = ?,
+          emergency_contact_2_relationship = ?,
+          shift_name = ?,
+          shift_start_time = ?,
+          shift_end_time = ?,
+          nominee_name = ?,
+          nominee_relationship = ?,
+          nominee_dob = ?,
+          pan_number = ?,
+          aadhaar_number = ?,
+          passport_number = ?,
+          probation_period_days = ?,
+          work_location = ?,
+          esi_number = ?,
+          pf_applicable = ?,
+          uan_number = ?,
+          gross_salary = ?,
+          basic_salary = ?,
+          hra = ?,
+          deductions = ?,
+          bank_name = ?,
+          account_number = ?,
+          ifsc_code = ?,
+          esi_percentage = ?,
+          pf_percentage = ?,
+          monthly_paid_leaves = ?,
+          special_allowance = ?,
+          other_allowance = ?,
+          professional_tax = ?,
+          advances = ?,
+          incentives = ?,
+          office_state = ?,
+          office_city = ?,
+          profile_image_url = ?
+        WHERE id = ?`,
         [
-          data.first_name?.trim() || null,
-          data.last_name?.trim() || null,
-          data.email?.trim() || null,
-          data.phone || null,
-          data.gender || null,
-          data.marital_status || null,
-          data.blood_group || null,
-          toDateOnly(data.date_of_birth),
-          toDateOnly(data.joining_date),
-          data.employment_type || null,
-          data.department_id || null,
-          data.designation_id || null,
-          data.current_address || null,
-          data.permanent_address || null,
-          data.emergency_contact_name || null,
-          data.emergency_contact_phone || null,
-          data.uan_number || null,
-          data.gross_salary || null,
-          data.basic_salary || null,
-          data.hra || null,
-          data.deductions || null,
-          data.bank_name || null,
-          data.account_number || null,
-          data.ifsc_code ? data.ifsc_code.toUpperCase() : null,
-          data.esi_percentage || null,
-          data.pf_percentage || null,
-          data.monthly_paid_leaves || null,
-          data.special_allowance || null,
-          data.other_allowance || null,
-          data.professional_tax || null,
-          data.advances || null,
-          data.incentives || null,
-          data.office_state || null,
-          data.office_city || null,
-          data.profile_image_url || null,
-          employeeId,
-          organizationId
+          updatedFirstName,
+          updatedLastName,
+          updatedEmail,
+          updatedPhone,
+          updatedGender,
+          updatedMaritalStatus,
+          updatedBloodGroup,
+          updatedDob,
+          updatedJoiningDate,
+          updatedEmploymentType,
+          updatedDeptId,
+          updatedDesigId,
+          updatedCurrentAddr,
+          updatedPermAddr,
+          updatedEmergName,
+          updatedEmergPhone,
+          updatedEmergRel,
+          updatedEmerg2Name,
+          updatedEmerg2Phone,
+          updatedEmerg2Rel,
+          updatedShiftName,
+          updatedShiftStart,
+          updatedShiftEnd,
+          updatedNomineeName,
+          updatedNomineeRel,
+          updatedNomineeDob,
+          updatedPan,
+          updatedAadhaar,
+          updatedPassport,
+          updatedProbation,
+          updatedWorkLocation,
+          updatedEsiNumber,
+          updatedPfApplicable,
+          updatedUan,
+          updatedGross,
+          updatedBasic,
+          updatedHra,
+          updatedDeductions,
+          updatedBankName,
+          updatedAccountNum,
+          updatedIfsc,
+          updatedEsi,
+          updatedPf,
+          updatedLeaves,
+          updatedSpecial,
+          updatedOther,
+          updatedProfTax,
+          updatedAdvances,
+          updatedIncentives,
+          updatedState,
+          updatedCity,
+          updatedPhoto,
+          employeeId
         ]
       );
+
+      // Sync user record if first_name, last_name, or email changed
+      if (emp.user_id) {
+        await connection.execute(
+          'UPDATE users SET first_name = ?, last_name = ?, email = ? WHERE id = ?',
+          [updatedFirstName, updatedLastName, updatedEmail, emp.user_id]
+        );
+      }
+
+      // Sync employee_salaries if gross or basic salary changed
+      if (emp.user_id && (data.gross_salary !== undefined || data.basic_salary !== undefined)) {
+        try {
+          const [salRows] = await connection.execute('SELECT id FROM employee_salaries WHERE user_id = ?', [emp.user_id]);
+          const gVal = updatedGross ? parseFloat(updatedGross) : 0;
+          const bVal = updatedBasic ? parseFloat(updatedBasic) : 0;
+          if (salRows.length > 0) {
+            await connection.execute(
+              'UPDATE employee_salaries SET ctc = ?, base_salary = ? WHERE user_id = ?',
+              [gVal * 12, bVal, emp.user_id]
+            );
+          }
+        } catch (salErr) {
+          console.warn('[EmployeeService] salary sync warning:', salErr.message);
+        }
+      }
 
       // 4. Update Education if provided
       if (Array.isArray(data.education)) {
@@ -903,7 +1111,39 @@ class EmployeeService {
       }
 
       await connection.commit();
-      return await this.getEmployeeById(organizationId, employeeId);
+
+      // Dispatch real-time notification to employee about profile updates
+      try {
+        const notificationService = require('./notificationService');
+        let notifTitle = 'Profile Details Updated 📝';
+        let notifMsg = 'Your employee profile information has been updated by HR Administration.';
+        let notifType = 'profile_updated';
+
+        if (data.profile_image_url && !data.gross_salary && !data.first_name) {
+          notifTitle = 'Profile Photo Updated 📷';
+          notifMsg = 'Your official employee photo has been updated by Administration.';
+          notifType = 'photo_updated';
+        } else if (Array.isArray(data.documents) && data.documents.length > 0 && !data.gross_salary) {
+          notifTitle = 'New Documents Added 📄';
+          notifMsg = 'New employee documents or identity records have been uploaded to your profile.';
+          notifType = 'documents_updated';
+        } else if (data.gross_salary || data.basic_salary || data.bank_name || data.account_number) {
+          notifTitle = 'Compensation & Bank Details Updated 💰';
+          notifMsg = 'Your salary structure, allowances, or bank disbursement details have been updated by Administration.';
+          notifType = 'compensation_updated';
+        }
+
+        await notificationService.notifyEmployee(employeeId, {
+          title: notifTitle,
+          message: notifMsg,
+          type: notifType,
+          actionUrl: '/app/employee/profile'
+        });
+      } catch (notifErr) {
+        console.warn('[EmployeeService] Failed to notify employee of profile update:', notifErr.message);
+      }
+
+      return await this.getEmployeeById(targetOrgId, employeeId);
     } catch (error) {
       await connection.rollback();
       throw error;
@@ -935,6 +1175,37 @@ class EmployeeService {
       );
 
       await connection.commit();
+
+      // Trigger real-time employee notification
+      try {
+        const notificationService = require('./notificationService');
+        let notifTitle = 'Employment Status Updated';
+        let notifMsg = `Your employment status has been updated to: ${newStatus.replace('_', ' ').toUpperCase()}`;
+
+        if (newStatus === 'probation') {
+          notifTitle = 'Probation Period Initiated 📋';
+          notifMsg = 'Your onboarding probation period has been initiated by HR Administration.';
+        } else if (newStatus === 'active' && oldStatus === 'probation') {
+          notifTitle = 'Probation Confirmed! 🎉';
+          notifMsg = 'Congratulations! Your probation period has successfully ended and you are confirmed as a permanent team member.';
+        } else if (newStatus === 'active') {
+          notifTitle = 'Employment Status: Active ✅';
+          notifMsg = 'Your employment profile status is now Active.';
+        } else if (newStatus === 'notice_period') {
+          notifTitle = 'Notice Period Initiated ⏱️';
+          notifMsg = 'Your employment status has transitioned to Notice Period.';
+        }
+
+        await notificationService.notifyEmployee(employeeId, {
+          title: notifTitle,
+          message: notifMsg,
+          type: 'probation_update',
+          actionUrl: '/app/employee/profile'
+        });
+      } catch (notifErr) {
+        console.warn('[EmployeeService] Failed to send status notification:', notifErr.message);
+      }
+
       return { success: true };
     } catch (error) {
       await connection.rollback();
@@ -1053,6 +1324,7 @@ class EmployeeService {
             await connection.execute('DELETE FROM refresh_tokens WHERE user_id = ?', [userId]);
             await connection.execute('DELETE FROM account_activations WHERE user_id = ?', [userId]);
             await connection.execute('DELETE FROM users WHERE id = ?', [userId]);
+            invalidateAuthCache(userId);
           }
         } catch (uErr) {
           console.warn('Could not delete user account for employee:', uErr.message);
@@ -1073,121 +1345,125 @@ class EmployeeService {
     }
   }
 
-  async resetTestData(organizationId) {
-    const connection = await db.getConnection();
-    try {
-      await connection.beginTransaction();
-      await connection.execute('SET FOREIGN_KEY_CHECKS = 0');
-
-      const tablesToClear = [
-        'attendance_records', 'attendance_logs', 'attendance_regularization',
-        'leave_requests', 'leave_balances', 'leave_approval_history',
-        'payslips', 'payroll_runs', 'payroll_records', 'payroll_items',
-        'performance_reviews', 'performance_feedback', 'goal_updates', 'goals',
-        'candidate_resumes', 'candidate_status_history', 'candidates', 'job_openings',
-        'employee_experiences', 'employee_education', 'employee_onboarding_tasks',
-        'employee_onboarding', 'employee_status_history', 'employee_salaries',
-        'employee_managers', 'employee_incentives', 'work_schedules', 'rosters',
-        'asset_assignments', 'expense_approval_history', 'expenses',
-        'task_assignments', 'document_access', 'documents', 'account_activations',
-        'employees'
-      ];
-
-      for (const tbl of tablesToClear) {
-        try {
-          await connection.execute(`DELETE FROM ${tbl}`);
-        } catch (e) {}
-      }
-
-      try {
-        await connection.execute(`
-          DELETE FROM user_roles WHERE user_id NOT IN (
-            SELECT id FROM (
-              SELECT u.id FROM users u
-              LEFT JOIN user_roles ur ON u.id = ur.user_id
-              LEFT JOIN roles r ON ur.role_id = r.id
-              WHERE r.name IN ('admin', 'superadmin', 'ORG_ADMIN', 'SUPER_ADMIN', 'HR_ADMIN', 'ADMIN')
-                 OR u.email = 'hrms@jattamkommerce.com'
-                 OR u.email LIKE '%admin%'
-                 OR u.email LIKE '%jattamkommerce%'
-                 OR u.email LIKE '%hr@%'
-            ) AS preserved_users
-          )
-        `);
-
-        await connection.execute(`
-          DELETE FROM user_permissions WHERE user_id NOT IN (
-            SELECT id FROM (
-              SELECT u.id FROM users u
-              LEFT JOIN user_roles ur ON u.id = ur.user_id
-              LEFT JOIN roles r ON ur.role_id = r.id
-              WHERE r.name IN ('admin', 'superadmin', 'ORG_ADMIN', 'SUPER_ADMIN', 'HR_ADMIN', 'ADMIN')
-                 OR u.email = 'hrms@jattamkommerce.com'
-                 OR u.email LIKE '%admin%'
-                 OR u.email LIKE '%jattamkommerce%'
-                 OR u.email LIKE '%hr@%'
-            ) AS preserved_users
-          )
-        `);
-
-        await connection.execute(`
-          DELETE FROM refresh_tokens WHERE user_id NOT IN (
-            SELECT id FROM (
-              SELECT u.id FROM users u
-              LEFT JOIN user_roles ur ON u.id = ur.user_id
-              LEFT JOIN roles r ON ur.role_id = r.id
-              WHERE r.name IN ('admin', 'superadmin', 'ORG_ADMIN', 'SUPER_ADMIN', 'HR_ADMIN', 'ADMIN')
-                 OR u.email = 'hrms@jattamkommerce.com'
-                 OR u.email LIKE '%admin%'
-                 OR u.email LIKE '%jattamkommerce%'
-                 OR u.email LIKE '%hr@%'
-            ) AS preserved_users
-          )
-        `);
-
-        await connection.execute(`
-          DELETE FROM users WHERE id NOT IN (
-            SELECT id FROM (
-              SELECT u.id FROM users u
-              LEFT JOIN user_roles ur ON u.id = ur.user_id
-              LEFT JOIN roles r ON ur.role_id = r.id
-              WHERE r.name IN ('admin', 'superadmin', 'ORG_ADMIN', 'SUPER_ADMIN', 'HR_ADMIN', 'ADMIN')
-                 OR u.email = 'hrms@jattamkommerce.com'
-                 OR u.email LIKE '%admin%'
-                 OR u.email LIKE '%jattamkommerce%'
-                 OR u.email LIKE '%hr@%'
-            ) AS preserved_users
-          )
-        `);
-      } catch (uErr) {}
-
-      try {
-        await connection.execute('ALTER TABLE employees AUTO_INCREMENT = 1');
-        await connection.execute('ALTER TABLE account_activations AUTO_INCREMENT = 1');
-        await connection.execute('ALTER TABLE attendance_records AUTO_INCREMENT = 1');
-        await connection.execute('ALTER TABLE attendance_logs AUTO_INCREMENT = 1');
-        await connection.execute('ALTER TABLE leave_requests AUTO_INCREMENT = 1');
-        await connection.execute('ALTER TABLE payslips AUTO_INCREMENT = 1');
-      } catch (e) {}
-
-      await connection.execute('SET FOREIGN_KEY_CHECKS = 1');
-      await connection.commit();
-      return { success: true, message: 'All test employees and related data erased. System reset to EMP-001.' };
-    } catch (err) {
-      try { await connection.execute('SET FOREIGN_KEY_CHECKS = 1'); } catch (e) {}
-      await connection.rollback();
-      throw err;
-    } finally {
-      connection.release();
-    }
-  }
 
   async getLookups(organizationId) {
-    const [departments] = await db.execute('SELECT id, name FROM departments WHERE organization_id = ?', [organizationId]);
-    const [designations] = await db.execute('SELECT id, name FROM designations WHERE organization_id = ?', [organizationId]);
-    const [managers] = await db.execute('SELECT id, first_name, last_name, employee_code FROM employees WHERE organization_id = ? AND status = "active"', [organizationId]);
+    let orgId = organizationId;
+    if (!orgId) {
+      const [firstOrg] = await db.execute('SELECT id FROM organizations WHERE status = "active" ORDER BY id ASC LIMIT 1');
+      orgId = firstOrg.length > 0 ? firstOrg[0].id : 2;
+    }
+
+    let [departments] = await db.execute(
+      'SELECT id, name FROM departments WHERE organization_id = ? AND deleted_at IS NULL ORDER BY name ASC',
+      [orgId]
+    );
+
+    // Auto-seed default departments if none exist for this org
+    if (departments.length === 0) {
+      const defaultDepts = [
+        'Human Resources',
+        'Technology',
+        'Sales & Marketing',
+        'Operations',
+        'Finance',
+        'Customer Support',
+        'Administration'
+      ];
+      for (const dName of defaultDepts) {
+        await db.execute(
+          'INSERT IGNORE INTO departments (organization_id, name, created_at, updated_at) VALUES (?, ?, NOW(), NOW())',
+          [orgId, dName]
+        ).catch(() => {});
+      }
+      [departments] = await db.execute(
+        'SELECT id, name FROM departments WHERE organization_id = ? AND deleted_at IS NULL ORDER BY name ASC',
+        [orgId]
+      );
+    }
+
+    let [designations] = await db.execute(
+      'SELECT id, name FROM designations WHERE organization_id = ? AND deleted_at IS NULL ORDER BY name ASC',
+      [orgId]
+    );
+
+    // Auto-seed default designations if none exist for this org
+    if (designations.length === 0) {
+      const defaultDesigs = [
+        { name: 'HR Manager', level: 2 },
+        { name: 'HR Executive', level: 1 },
+        { name: 'Software Engineer', level: 1 },
+        { name: 'Senior Software Engineer', level: 2 },
+        { name: 'Tech Lead', level: 3 },
+        { name: 'Sales Executive', level: 1 },
+        { name: 'Sales Manager', level: 2 },
+        { name: 'Operations Executive', level: 1 },
+        { name: 'Operations Manager', level: 2 },
+        { name: 'Accountant', level: 1 },
+        { name: 'Finance Analyst', level: 1 },
+        { name: 'Customer Support Executive', level: 1 },
+        { name: 'Team Lead', level: 2 },
+        { name: 'Intern', level: 1 }
+      ];
+      for (const des of defaultDesigs) {
+        await db.execute(
+          'INSERT IGNORE INTO designations (organization_id, name, level, created_at, updated_at) VALUES (?, ?, ?, NOW(), NOW())',
+          [orgId, des.name, des.level]
+        ).catch(() => {});
+      }
+      [designations] = await db.execute(
+        'SELECT id, name FROM designations WHERE organization_id = ? AND deleted_at IS NULL ORDER BY name ASC',
+        [orgId]
+      );
+    }
+
+    const [managers] = await db.execute(
+      'SELECT id, first_name, last_name, employee_code FROM employees WHERE organization_id = ? AND status = "active" AND deleted_at IS NULL ORDER BY first_name ASC',
+      [orgId]
+    );
     
     return { departments, designations, managers };
+  }
+
+  async createDepartment(organizationId, { name, description }) {
+    if (!name || !name.trim()) throw new Error('Department name is required');
+    let orgId = organizationId;
+    if (!orgId) {
+      const [firstOrg] = await db.execute('SELECT id FROM organizations WHERE status = "active" ORDER BY id ASC LIMIT 1');
+      orgId = firstOrg.length > 0 ? firstOrg[0].id : 2;
+    }
+
+    const [existing] = await db.execute(
+      'SELECT id, name FROM departments WHERE organization_id = ? AND LOWER(name) = LOWER(?) AND deleted_at IS NULL LIMIT 1',
+      [orgId, name.trim()]
+    );
+    if (existing.length > 0) return existing[0];
+
+    const [ins] = await db.execute(
+      'INSERT INTO departments (organization_id, name, description, created_at, updated_at) VALUES (?, ?, ?, NOW(), NOW())',
+      [orgId, name.trim(), description || null]
+    );
+    return { id: ins.insertId, name: name.trim() };
+  }
+
+  async createDesignation(organizationId, { name, description, level = 1 }) {
+    if (!name || !name.trim()) throw new Error('Designation name is required');
+    let orgId = organizationId;
+    if (!orgId) {
+      const [firstOrg] = await db.execute('SELECT id FROM organizations WHERE status = "active" ORDER BY id ASC LIMIT 1');
+      orgId = firstOrg.length > 0 ? firstOrg[0].id : 2;
+    }
+
+    const [existing] = await db.execute(
+      'SELECT id, name FROM designations WHERE organization_id = ? AND LOWER(name) = LOWER(?) AND deleted_at IS NULL LIMIT 1',
+      [orgId, name.trim()]
+    );
+    if (existing.length > 0) return existing[0];
+
+    const [ins] = await db.execute(
+      'INSERT INTO designations (organization_id, name, description, level, created_at, updated_at) VALUES (?, ?, ?, ?, NOW(), NOW())',
+      [orgId, name.trim(), description || null, level]
+    );
+    return { id: ins.insertId, name: name.trim() };
   }
 }
 

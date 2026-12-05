@@ -1,12 +1,13 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   UserX, Plus, Search, X, CheckCircle, CheckCircle2,
   Circle, Clock, AlertCircle, ChevronRight, ChevronLeft,
   FileText, Shield, Package, IndianRupee, Mail, Briefcase,
-  Award, Users, Calendar, Trash2, RotateCcw, ArrowLeft
+  Award, Users, Calendar, Trash2, RotateCcw, ArrowLeft, RefreshCw
 } from 'lucide-react';
 import { getEmployees } from '../../services/employeeApi';
+import { offboardingApi } from '../../services/offboardingApi';
 
 // ── Offboarding checklist template ────────────────────────────────────────
 const CHECKLIST_TEMPLATE = [
@@ -25,9 +26,9 @@ const CHECKLIST_TEMPLATE = [
 const OFFBOARDING_TYPES   = ['Resignation', 'Termination', 'Retirement', 'Contract End', 'Layoff'];
 const OFFBOARDING_REASONS = ['Personal reasons', 'Better opportunity', 'Relocation', 'Health reasons', 'End of contract', 'Performance', 'Company restructuring', 'Other'];
 
-const STORAGE_KEY = 'hrms_offboarding_v1';
-function load()  { try { return JSON.parse(localStorage.getItem(STORAGE_KEY)) || []; } catch { return []; } }
-function save(d) { localStorage.setItem(STORAGE_KEY, JSON.stringify(d)); }
+const STORAGE_KEY = 'hrms_offboarding_v1_legacy';
+function load()  { return []; } // legacy stub — now uses API
+function save(d) {} // noop
 let nextId = 1;
 
 // ── Helpers ────────────────────────────────────────────────────────────────
@@ -94,6 +95,7 @@ function AddOffboardingModal({ onSave, onClose }) {
   });
 
   const selectEmployee = (emp) => {
+    set('rawEmployeeId', emp.id);
     set('employeeName', `${emp.first_name} ${emp.last_name}`);
     set('employeeId', emp.employee_code || String(emp.id));
     set('department', emp.department_name || '');
@@ -214,7 +216,10 @@ function ChecklistPanel({ record, onUpdate, onClose }) {
   const dl     = daysLeft(record.lastWorkingDate);
 
   const toggle = (id) => {
-    const updated = { ...record, checklist: record.checklist.map(i => i.id === id ? { ...i, done: !i.done, doneAt: !i.done ? new Date().toISOString() : null } : i) };
+    const item = record.checklist.find(i => i.id === id);
+    const willBeDone = item ? !item.done : false;
+    const updated = { ...record, checklist: record.checklist.map(i => i.id === id ? { ...i, done: willBeDone, doneAt: willBeDone ? new Date().toISOString() : null } : i) };
+    // The server notifies the employee when HR completes an item.
     onUpdate(updated);
   };
 
@@ -303,7 +308,8 @@ function ChecklistPanel({ record, onUpdate, onClose }) {
 // ── Main Offboarding page ──────────────────────────────────────────────────
 export default function Offboarding() {
   const navigate = useNavigate();
-  const [records,     setRecords]     = useState(() => { const d = load(); nextId = d.length + 1; return d; });
+  const [records,     setRecords]     = useState([]);
+  const [loading,     setLoading]     = useState(true);
   const [search,      setSearch]      = useState('');
   const [typeFilter,  setTypeFilter]  = useState('All');
   const [statusFilterVal, setStatusFilterVal] = useState('All');
@@ -311,26 +317,76 @@ export default function Offboarding() {
   const [activeRecord, setActiveRecord] = useState(null);
   const [toast,       setToast]       = useState(null);
 
-  const persist = (list) => { setRecords(list); save(list); };
+  const fetchRecords = useCallback(async () => {
+    try {
+      const res = await offboardingApi.getRecords();
+      if (res.data.success) {
+        const rows = (res.data.data || []).map(r => ({
+          ...r,
+          employeeName: `${r.first_name || ''} ${r.last_name || ''}`.trim(),
+          employeeId: r.employee_code || '',
+          department: r.department_name || '',
+          designation: r.designation_name || '',
+          checklist: typeof r.checklist === 'string' ? JSON.parse(r.checklist) : (r.checklist || []),
+        }));
+        setRecords(rows);
+      }
+    } catch (err) {
+      console.error('Offboarding fetch error:', err);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
 
-  const handleAdd = (form) => {
-    const id       = `OB-${String(nextId++).padStart(4,'0')}`;
-    const checklist = CHECKLIST_TEMPLATE.map(t => ({ id: t.id, category: t.category, label: t.label, done: false, doneAt: null }));
-    persist([...records, { ...form, id, checklist, createdAt: new Date().toISOString() }]);
-    setShowAddModal(false);
-    setToast(`Offboarding initiated for ${form.employeeName}.`);
+  useEffect(() => { fetchRecords(); }, [fetchRecords]);
+
+  const persist = (list) => { setRecords(list); };
+
+  const handleAdd = async (form) => {
+    try {
+      await offboardingApi.createOffboarding({
+        user_id: form.rawEmployeeId,
+        type: form.type,
+        reason: form.reason,
+        notice_date: form.noticeDate,
+        last_working_date: form.lastWorkingDate,
+        notes: form.notes,
+      });
+      setShowAddModal(false);
+      setToast(`Offboarding initiated for ${form.employeeName}.`);
+      fetchRecords();
+    } catch (err) {
+      setToast(err.response?.data?.message || 'Failed to initiate offboarding');
+    }
   };
 
-  const handleUpdate = (updated) => {
-    persist(records.map(r => r.id === updated.id ? updated : r));
-    setActiveRecord(updated);
+  const handleUpdate = async (updated) => {
+    // Find the changed checklist item
+    const original = records.find(r => r.id === updated.id);
+    if (!original) return;
+    const changedItem = updated.checklist.find((item, i) => item.done !== (original.checklist[i]?.done));
+    if (changedItem) {
+      try {
+        await offboardingApi.updateChecklist(updated.id, changedItem.id, changedItem.done);
+        // Update local state
+        persist(records.map(r => r.id === updated.id ? updated : r));
+        setActiveRecord(updated);
+      } catch (err) {
+        setToast('Failed to update checklist');
+      }
+    }
   };
 
-  const handleDelete = (id) => {
+  const handleDelete = async (id) => {
     if (!window.confirm('Remove this offboarding record?')) return;
-    if (activeRecord?.id === id) setActiveRecord(null);
-    persist(records.filter(r => r.id !== id));
-    setToast('Offboarding record removed.');
+    try {
+      await offboardingApi.deleteRecord(id);
+      if (activeRecord?.id === id) setActiveRecord(null);
+      setToast('Offboarding record removed.');
+      fetchRecords();
+    } catch (err) {
+      setToast('Failed to delete record');
+    }
   };
 
   // KPIs

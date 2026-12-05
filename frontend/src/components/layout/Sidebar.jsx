@@ -1,4 +1,4 @@
-import React, { useState, useContext } from 'react';
+import React, { useState, useContext, useEffect } from 'react';
 import { NavLink } from 'react-router-dom';
 import { Menu, X, Command } from 'lucide-react';
 import { AuthContext } from '../../context/AuthContext';
@@ -10,12 +10,25 @@ import {
 } from '../../config/navigation';
 
 import { EmployeeContext } from '../../context/EmployeeContext';
+import leadApi from '../../services/leadApi';
 
 const Sidebar = ({ isMobileOpen, setIsMobileOpen }) => {
   const [collapsed, setCollapsed] = useState(false);
   const { user } = useContext(AuthContext);
   const empCtx = useContext(EmployeeContext);
   const unreadCount = empCtx?.unreadCount || 0;
+  const [leadAccess, setLeadAccess] = useState(false);
+
+  // The sales "Leads" pipeline is only for the vendor team; ask the server once.
+  const canAskLeadAccess = Boolean(user?.roles?.some(r => ['ORG_ADMIN', 'HR_ADMIN'].includes(r)));
+  useEffect(() => {
+    if (!canAskLeadAccess) return undefined;
+    let active = true;
+    leadApi.checkAccess()
+      .then(res => { if (active) setLeadAccess(Boolean(res?.allowed)); })
+      .catch(() => {});
+    return () => { active = false; };
+  }, [canAskLeadAccess, user?.id]);
 
   if (!user) return null;
 
@@ -34,7 +47,9 @@ const Sidebar = ({ isMobileOpen, setIsMobileOpen }) => {
   else if (isOnlyEmployee) navConfig = employeeNavigation;
   else navConfig = organizationNavigation;
 
-  const filteredNav = filterNavigationByRole(navConfig, user.roles);
+  const filteredNav = filterNavigationByRole(navConfig, user.roles)
+    .map(group => ({ ...group, items: group.items.filter(item => !item.requiresLeadAccess || leadAccess) }))
+    .filter(group => group.items.length > 0);
 
   const NOTIF_PATH = '/app/employee/notifications';
 

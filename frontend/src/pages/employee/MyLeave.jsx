@@ -21,6 +21,7 @@ const MyLeave = () => {
   const [loading, setLoading] = useState(true);
   const [leaveBalance, setLeaveBalance] = useState([]);
   const [leaveRequests, setLeaveRequests] = useState([]);
+  const [isAdminPreview, setIsAdminPreview] = useState(false);
   const [error, setError] = useState(null);
   const [successMsg, setSuccessMsg] = useState(null);
   const [confirmId, setConfirmId] = useState(null); // For inline cancel confirmation
@@ -40,6 +41,7 @@ const MyLeave = () => {
       }
       if (requestsRes.data?.success) {
         setLeaveRequests(requestsRes.data.data || []);
+        setIsAdminPreview(!!requestsRes.data.isAdminPreview);
       }
     } catch (err) {
       console.error('Error fetching leave data:', err);
@@ -138,6 +140,8 @@ const MyLeave = () => {
           requests={leaveRequests}
           loading={loading}
           onRequestCancel={(id) => setConfirmId(id)}
+          isAdminPreview={isAdminPreview}
+          navigate={navigate}
         />
       )}
 
@@ -267,7 +271,7 @@ const BalanceTab = ({ balance, loading }) => {
 };
 
 // Requests Tab
-const RequestsTab = ({ requests, loading, onRequestCancel }) => {
+const RequestsTab = ({ requests, loading, onRequestCancel, isAdminPreview, navigate }) => {
   const [filter, setFilter] = useState('all');
 
   if (loading) {
@@ -284,6 +288,24 @@ const RequestsTab = ({ requests, loading, onRequestCancel }) => {
 
   return (
     <div>
+      {/* Admin Preview Banner */}
+      {isAdminPreview && (
+        <div style={{ padding: '12px 16px', backgroundColor: '#eff6ff', color: '#1e40af', border: '1px solid #bfdbfe', borderRadius: '10px', marginBottom: '16px', fontSize: '13px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <AlertCircle size={16} />
+            <span><strong>Admin Preview:</strong> Showing leave requests submitted across your organization.</span>
+          </div>
+          {navigate && (
+            <button 
+              onClick={() => navigate('/app/leave')} 
+              style={{ padding: '6px 12px', backgroundColor: '#2563eb', color: '#fff', border: 'none', borderRadius: '6px', fontSize: '12px', fontWeight: 600, cursor: 'pointer' }}
+            >
+              Go to Leave Management →
+            </button>
+          )}
+        </div>
+      )}
+
       {/* Filter Chips */}
       <div style={{ display: 'flex', gap: '8px', marginBottom: '16px', flexWrap: 'wrap' }}>
         {['all', 'pending', 'approved', 'rejected', 'cancelled'].map((st) => (
@@ -320,7 +342,7 @@ const RequestsTab = ({ requests, loading, onRequestCancel }) => {
           <Umbrella size={40} color="#94a3b8" style={{ marginBottom: '10px' }} />
           <h3 style={{ margin: '0 0 6px 0', fontSize: '16px', color: '#1e293b' }}>No Leave Requests Found</h3>
           <p style={{ margin: 0, fontSize: '13px', color: '#64748b' }}>
-            {filter === 'all' ? "You haven't submitted any leave requests." : `No ${filter} requests found.`}
+            {filter === 'all' ? "No leave requests found." : `No ${filter} requests found.`}
           </p>
         </div>
       ) : (
@@ -362,6 +384,11 @@ const RequestCard = ({ request, onCancel }) => {
     }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '12px', marginBottom: '10px' }}>
         <div>
+          {request.employee_name && (
+            <div style={{ fontSize: '12px', fontWeight: 600, color: '#2563eb', marginBottom: '2px' }}>
+              {request.employee_name} {request.employee_code ? `(${request.employee_code})` : ''}
+            </div>
+          )}
           <div style={{ fontWeight: 600, fontSize: '15px', color: '#0f172a' }}>
             {request.leave_type_name || request.leaveType || 'Leave'}
           </div>
@@ -409,9 +436,14 @@ const RequestCard = ({ request, onCancel }) => {
       )}
 
       {/* Reviewer Note */}
-      {request.review_notes && (
+      {(request.review_notes || request.review_comments) && (
         <div style={{ fontSize: '12px', color: '#0369a1', backgroundColor: '#f0f9ff', padding: '8px 12px', borderRadius: '6px', marginBottom: '10px' }}>
-          <strong>Approver Note:</strong> {request.review_notes}
+          <strong>Approver Note:</strong> {request.review_notes || request.review_comments}
+          {request.reviewer_first_name && (
+            <span style={{ color: '#0284c7', marginLeft: '6px' }}>
+              — {request.reviewer_first_name} {request.reviewer_last_name || ''}
+            </span>
+          )}
         </div>
       )}
 

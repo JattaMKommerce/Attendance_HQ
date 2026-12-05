@@ -1,4 +1,5 @@
 const db = require('../config/db');
+const { istDateOf } = require('../utils/istTime');
 
 class AttendanceService {
   _buildEmployeeFilters(filters, alias = '') {
@@ -145,19 +146,38 @@ class AttendanceService {
   // --- Records ---
   async getRecords(organizationId, filters = {}) {
     const aliasFilter = this._buildEmployeeFilters(filters, 'e');
-    const targetDate = filters.date || new Date().toISOString().split('T')[0];
+    const targetDate = filters.date || istDateOf();
     
     let query = `
       SELECT 
         e.id as employee_id, e.first_name, e.last_name, e.employee_code, e.status as employee_status,
         d.name as department_name, s.name as shift_name,
         a.id as record_id, a.date, a.status as record_status, a.check_in_time, a.check_out_time,
-        a.work_duration_minutes, a.late_minutes, a.overtime_minutes
+        a.work_duration_minutes, a.late_minutes, a.overtime_minutes, a.sessions, a.total_punches
       FROM employees e
       LEFT JOIN departments d ON e.department_id = d.id
-      LEFT JOIN work_schedules ws ON e.id = ws.employee_id AND ? >= ws.effective_from AND (ws.effective_to IS NULL OR ? <= ws.effective_to)
+      LEFT JOIN (
+        SELECT ws1.employee_id, ws1.shift_id
+        FROM work_schedules ws1
+        INNER JOIN (
+          SELECT employee_id, MAX(id) as max_id 
+          FROM work_schedules 
+          WHERE ? >= effective_from AND (effective_to IS NULL OR ? <= effective_to)
+          GROUP BY employee_id
+        ) ws2 ON ws1.id = ws2.max_id
+      ) ws ON e.id = ws.employee_id
       LEFT JOIN shifts s ON ws.shift_id = s.id
-      LEFT JOIN attendance_records a ON e.id = a.employee_id AND a.date = ?
+      LEFT JOIN (
+        SELECT a1.id, a1.employee_id, a1.date, a1.status, a1.check_in_time, a1.check_out_time,
+               a1.work_duration_minutes, a1.late_minutes, a1.overtime_minutes, a1.sessions, a1.total_punches
+        FROM attendance_records a1
+        INNER JOIN (
+          SELECT employee_id, MAX(id) as max_id
+          FROM attendance_records
+          WHERE date = ?
+          GROUP BY employee_id
+        ) a2 ON a1.id = a2.max_id
+      ) a ON e.id = a.employee_id
       WHERE e.organization_id = ? AND e.status = 'active'${aliasFilter.query}
       ORDER BY e.first_name ASC
     `;
@@ -211,9 +231,25 @@ class AttendanceService {
         check_out_time: r.check_out_time,
         work_duration_minutes: r.work_duration_minutes,
         late_minutes: r.late_minutes,
-        overtime_minutes: r.overtime_minutes
+        overtime_minutes: r.overtime_minutes,
+        sessions: typeof r.sessions === 'string' ? (() => { try { return JSON.parse(r.sessions); } catch(e) { return []; } })() : (r.sessions || []),
+        total_punches: r.total_punches || (r.check_in_time ? 1 : 0)
       };
     });
+
+    // Safeguard Deduplication: Ensure each employee appears strictly once in attendance records
+    const uniqueMap = new Map();
+    for (const r of finalRecords) {
+      if (!uniqueMap.has(r.employee_id)) {
+        uniqueMap.set(r.employee_id, r);
+      } else {
+        const existing = uniqueMap.get(r.employee_id);
+        if (!existing.id && r.id) {
+          uniqueMap.set(r.employee_id, r);
+        }
+      }
+    }
+    finalRecords = Array.from(uniqueMap.values());
 
     // Apply status filter post-processing since we compute strict status in JS
     if (filters.status && filters.status !== 'all') {
@@ -252,7 +288,21 @@ class AttendanceService {
     `;
     const [rows] = await db.execute(query, [organizationId, employeeId, year, month]);
 
-    return rows.map(r => {
+    // Fetch active holidays for the same month/year to merge into history
+    let holidayRows = [];
+    try {
+      const [hols] = await db.query(
+        `SELECT id, name, DATE_FORMAT(holiday_date, '%Y-%m-%d') as holiday_date, description, type
+         FROM holidays 
+         WHERE organization_id = ? AND is_active = TRUE AND YEAR(holiday_date) = ? AND MONTH(holiday_date) = ?`,
+        [organizationId, year, month]
+      );
+      holidayRows = hols;
+    } catch (hErr) {
+      console.warn('[AttendanceService] Could not fetch holidays for history:', hErr.message);
+    }
+
+    const records = rows.map(r => {
       let currentStatus = r.record_status || 'absent';
       
       // Strict late logic
@@ -270,7 +320,6 @@ class AttendanceService {
             } else {
               const timeParts = r.check_in_time.split(':');
               if (timeParts.length >= 2) {
-                // To handle potential "YYYY-MM-DD HH:mm:ss" vs "HH:mm:ss"
                 const hourStr = timeParts[0].includes(' ') ? timeParts[0].split(' ')[1] : timeParts[0];
                 hours = parseInt(hourStr, 10);
                 minutes = parseInt(timeParts[1], 10);
@@ -294,9 +343,37 @@ class AttendanceService {
         work_duration_minutes: r.work_duration_minutes,
         late_minutes: r.late_minutes,
         overtime_minutes: r.overtime_minutes,
+        sessions: typeof r.sessions === 'string' ? (() => { try { return JSON.parse(r.sessions); } catch(e) { return []; } })() : (r.sessions || []),
+        total_punches: r.total_punches || (r.check_in_time ? 1 : 0),
         shift_name: r.shift_name || 'General (9 AM - 6 PM)'
       };
     });
+
+    // Merge scheduled holidays if not already marked in attendance records
+    for (const h of holidayRows) {
+      const alreadyHas = records.some(rec => {
+        const recDateStr = typeof rec.date === 'string' ? rec.date.split('T')[0] : new Date(rec.date).toISOString().split('T')[0];
+        return recDateStr === h.holiday_date;
+      });
+      if (!alreadyHas) {
+        records.push({
+          id: `holiday-${h.id}`,
+          date: h.holiday_date,
+          status: 'holiday',
+          holiday_name: h.name,
+          holiday_type: h.type,
+          check_in_time: null,
+          check_out_time: null,
+          work_duration_minutes: 0,
+          late_minutes: 0,
+          overtime_minutes: 0,
+          shift_name: 'Holiday'
+        });
+      }
+    }
+
+    const dayKey = (d) => (typeof d === 'string' ? d.slice(0, 10) : new Date(d).toISOString().slice(0, 10));
+    return records.sort((a, b) => dayKey(a.date).localeCompare(dayKey(b.date)));
   }
 
   async addManualRecord(organizationId, data) {
@@ -316,9 +393,6 @@ class AttendanceService {
          WHERE id = ?`,
         [status, checkInTime || null, checkOutTime || null, workDurationMinutes || 0, lateMinutes || 0, earlyLeavingMinutes || 0, overtimeMinutes || 0, existing[0].id]
       );
-      
-      // await this.logAttendanceEvent(organizationId, employeeId, 'manual', 'Manual record updated');
-      return { message: 'Attendance record updated successfully' };
     } else {
       // Insert
       await db.execute(
@@ -327,10 +401,27 @@ class AttendanceService {
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [organizationId, employeeId, date, status, checkInTime || null, checkOutTime || null, workDurationMinutes || 0, lateMinutes || 0, earlyLeavingMinutes || 0, overtimeMinutes || 0]
       );
-      
-      // await this.logAttendanceEvent(organizationId, employeeId, 'manual', 'Manual record created');
-      return { message: 'Attendance record created successfully' };
     }
+
+    // Real-time notification to employee
+    try {
+      const notificationService = require('./notificationService');
+      const timeDetails = [
+        checkInTime ? `In: ${checkInTime}` : null,
+        checkOutTime ? `Out: ${checkOutTime}` : null
+      ].filter(Boolean).join(', ');
+
+      await notificationService.notifyEmployee(employeeId, {
+        title: 'Attendance Record Updated ⏱️',
+        message: `Your attendance record for ${date} was updated by HR Administration (Status: ${String(status || 'PRESENT').toUpperCase()}${timeDetails ? ` | ${timeDetails}` : ''}).`,
+        type: 'attendance_adjustment',
+        actionUrl: '/app/employee/attendance'
+      });
+    } catch (notifErr) {
+      console.warn('[AttendanceService] Failed to notify employee of manual attendance:', notifErr.message);
+    }
+
+    return { message: existing.length > 0 ? 'Attendance record updated successfully' : 'Attendance record created successfully' };
   }
 
   // --- Regularization ---
@@ -380,6 +471,20 @@ class AttendanceService {
       [organizationId, employeeId, attendanceDate, requestType, checkInTime || null, checkOutTime || null, reason]
     );
 
+    try {
+      const [empRows] = await db.execute('SELECT first_name, last_name, employee_code FROM employees WHERE id = ?', [employeeId]);
+      const empName = empRows[0] ? `${empRows[0].first_name} ${empRows[0].last_name || ''}`.trim() : `Employee #${employeeId}`;
+      const notificationService = require('./notificationService');
+      await notificationService.notifyAdmins(organizationId, {
+        title: `Attendance correction: ${empName}`,
+        message: `${empName} asked to correct attendance for ${attendanceDate} (${String(requestType).replace('_', ' ')}). Reason: ${reason || 'None given'}`,
+        type: 'attendance_regularization',
+        actionUrl: '/app/attendance'
+      }, { excludeUserId: data.requestedByUserId });
+    } catch (notifErr) {
+      console.warn('[AttendanceService] Failed to notify admins of regularization:', notifErr.message);
+    }
+
     return { message: 'Regularization request submitted successfully' };
   }
 
@@ -425,6 +530,19 @@ class AttendanceService {
       }
 
       await connection.commit();
+
+      try {
+        const notificationService = require('./notificationService');
+        await notificationService.notifyEmployee(req.employee_id, {
+          title: `Attendance correction ${status}`,
+          message: `Your attendance regularization for ${req.attendance_date} has been ${status}.${rejectionReason ? ` Reason: ${rejectionReason}` : ''}`,
+          type: 'attendance_regularization',
+          actionUrl: '/app/employee/attendance'
+        });
+      } catch (notifErr) {
+        console.warn('[AttendanceService] Failed to notify employee of regularization update:', notifErr.message);
+      }
+
       return { message: `Request ${status} successfully` };
     } catch (error) {
       await connection.rollback();

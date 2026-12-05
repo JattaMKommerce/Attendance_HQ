@@ -18,6 +18,7 @@ router.post('/balances/adjust', leaveController.adjustBalance);
 // Holidays
 router.get('/holidays', holidayController.getHolidays);
 router.post('/holidays', holidayController.createHoliday);
+router.post('/holidays/seed-indian', holidayController.seedIndianHolidays);
 router.put('/holidays/:id', holidayController.updateHoliday);
 router.delete('/holidays/:id', holidayController.deleteHoliday);
 

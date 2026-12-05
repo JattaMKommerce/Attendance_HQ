@@ -17,12 +17,15 @@ import {
   ChevronRight,
   LogIn,
   LogOut,
-  AlertTriangle
+  AlertTriangle,
+  Download
 } from 'lucide-react';
 import { getEmployees } from '../../services/employeeApi';
 import { attendanceApi } from '../../services/attendanceApi';
 import { leaveApi } from '../../services/leaveApi';
 import aiApi from '../../services/aiApi';
+import AiBriefingPanel from '../../components/ai/AiBriefingPanel';
+import { getActivityLogs } from '../../services/activityLogApi';
 import './Dashboard.css';
 
 const Dashboard = () => {
@@ -32,7 +35,7 @@ const Dashboard = () => {
   // State
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-  const [activeTab, setActiveTab] = useState('punches'); // 'punches' | 'late' | 'pending' | 'all'
+  const [activeTab, setActiveTab] = useState('punches'); // 'punches' | 'late' | 'pending' | 'all' | 'logs'
 
   // Live Data
   const [employeesList, setEmployeesList] = useState([]);
@@ -41,6 +44,48 @@ const Dashboard = () => {
   const [leaveMetrics, setLeaveMetrics] = useState(null);
   const [pendingLeaveRequests, setPendingLeaveRequests] = useState([]);
   const [aiSummary, setAiSummary] = useState(null);
+  const [activityLogs, setActivityLogs] = useState([]);
+  const [logSearch, setLogSearch] = useState('');
+  const [logDate, setLogDate] = useState('');
+
+  const exportActionLogsCsv = () => {
+    if (!activityLogs.length) return;
+    const headers = ['ID', 'Action', 'Actor Name', 'Entity Type', 'Entity ID', 'Details', 'Timestamp'];
+    const rows = filteredActivityLogs.map(l => [
+      `"${l.id || ''}"`,
+      `"${l.action || ''}"`,
+      `"${l.actor_name || 'System'}"`,
+      `"${l.entity_type || ''}"`,
+      `"${l.entity_id || ''}"`,
+      `"${(typeof l.details === 'object' ? JSON.stringify(l.details) : l.details || '').replace(/"/g, '""')}"`,
+      `"${l.created_at || ''}"`
+    ]);
+    const csvContent = [headers.join(','), ...rows.map(r => r.join(','))].join('\n');
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.setAttribute('download', `activity_logs_${new Date().toISOString().slice(0, 10)}.csv`);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  };
+
+  const filteredActivityLogs = useMemo(() => {
+    let list = [...activityLogs];
+    if (logSearch.trim()) {
+      const q = logSearch.toLowerCase();
+      list = list.filter(l => 
+        l.action?.toLowerCase().includes(q) ||
+        l.actor_name?.toLowerCase().includes(q) ||
+        l.entity_type?.toLowerCase().includes(q)
+      );
+    }
+    if (logDate) {
+      list = list.filter(l => l.created_at && l.created_at.startsWith(logDate));
+    }
+    return list;
+  }, [activityLogs, logSearch, logDate]);
 
   // Dynamic Greeting
   const greeting = useMemo(() => {
@@ -84,14 +129,16 @@ const Dashboard = () => {
         attRecordsRes,
         leaveMetRes,
         leaveReqRes,
-        aiRes
+        aiRes,
+        activityLogsRes
       ] = await Promise.allSettled([
         getEmployees(),
         attendanceApi.getOverview(todayStr),
         attendanceApi.getRecords({ date: todayStr, limit: 100 }),
         leaveApi.getDashboardMetrics(),
         leaveApi.getRequests({ status: 'pending' }),
-        aiApi.getInsightSummary()
+        aiApi.getInsightSummary(),
+        getActivityLogs()
       ]);
 
       // 1. Employees: robust extraction for { employees: [...], total: X }
@@ -139,6 +186,12 @@ const Dashboard = () => {
         setAiSummary(aiRes.value.data);
       }
 
+      // 7. Activity Logs
+      if (activityLogsRes.status === 'fulfilled') {
+        const logs = activityLogsRes.value?.data || (Array.isArray(activityLogsRes.value) ? activityLogsRes.value : []);
+        setActivityLogs(Array.isArray(logs) ? logs : []);
+      }
+
     } catch (err) {
       console.warn('Dashboard live data fetch partial error:', err);
     } finally {
@@ -149,9 +202,20 @@ const Dashboard = () => {
 
   useEffect(() => {
     fetchData();
-    // Auto-refresh every 2 minutes so employee check-ins reflect in real time
-    const interval = setInterval(() => fetchData(true), 120000);
-    return () => clearInterval(interval);
+    // Auto-refresh every 25 seconds so employee check-ins and late arrivals reflect live
+    const interval = setInterval(() => fetchData(true), 25000);
+
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') {
+        fetchData(true);
+      }
+    };
+    document.addEventListener('visibilitychange', onVisible);
+
+    return () => {
+      clearInterval(interval);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
   }, [fetchData]);
 
   // Derived Attendance & Punch Lists
@@ -252,6 +316,9 @@ const Dashboard = () => {
           </button>
         </div>
       </header>
+
+      {/* ── Stella AI Daily Briefing (ranked to-dos + one-click actions) ── */}
+      <AiBriefingPanel onActionComplete={() => fetchData(true)} />
 
       {/* ── Clean Airy KPI Cards ──────────────────────────────── */}
       <section className="dash-kpi-grid">
@@ -359,6 +426,12 @@ const Dashboard = () => {
                 onClick={() => setActiveTab('all')}
               >
                 Directory ({employeesList.length})
+              </button>
+              <button 
+                className={`dash-tab-btn ${activeTab === 'logs' ? 'active' : ''}`}
+                onClick={() => setActiveTab('logs')}
+              >
+                Action Logs ({activityLogs.length})
               </button>
             </div>
           </div>
@@ -585,6 +658,104 @@ const Dashboard = () => {
                       </div>
                     </div>
                   ))
+                )}
+
+                {/* 5. Action Logs Tab */}
+                {activeTab === 'logs' && (
+                  <div>
+                    {/* Controls Bar */}
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px', flexWrap: 'wrap', gap: '8px' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flex: 1, minWidth: '200px' }}>
+                        <input
+                          type="text"
+                          placeholder="Filter actions or actors..."
+                          value={logSearch}
+                          onChange={(e) => setLogSearch(e.target.value)}
+                          style={{ padding: '6px 10px', fontSize: '12px', borderRadius: '6px', border: '1px solid #cbd5e1', width: '100%', maxWidth: '240px' }}
+                        />
+                        <input
+                          type="date"
+                          value={logDate}
+                          onChange={(e) => setLogDate(e.target.value)}
+                          title="Filter by Date"
+                          style={{ padding: '5px 8px', fontSize: '12px', borderRadius: '6px', border: '1px solid #cbd5e1' }}
+                        />
+                        {(logSearch || logDate) && (
+                          <button
+                            type="button"
+                            onClick={() => { setLogSearch(''); setLogDate(''); }}
+                            style={{ background: 'none', border: 'none', color: '#2563eb', fontSize: '11px', cursor: 'pointer' }}
+                          >
+                            Reset
+                          </button>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        onClick={exportActionLogsCsv}
+                        disabled={filteredActivityLogs.length === 0}
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '5px',
+                          padding: '6px 12px',
+                          borderRadius: '6px',
+                          border: '1px solid #cbd5e1',
+                          background: '#fff',
+                          fontSize: '12px',
+                          fontWeight: 600,
+                          cursor: filteredActivityLogs.length === 0 ? 'not-allowed' : 'pointer'
+                        }}
+                      >
+                        <Download size={13} /> Export Logs CSV
+                      </button>
+                    </div>
+
+                    {filteredActivityLogs.length > 0 ? (
+                      filteredActivityLogs.slice(0, 20).map((log) => {
+                        const logTime = log.created_at ? new Date(log.created_at).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : 'Recently';
+                        return (
+                          <div key={log.id} className="dash-activity-row" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+                              <div className="dash-user-avatar" style={{ backgroundColor: '#eff6ff', color: '#2563eb', fontWeight: 'bold' }}>
+                                ⚡
+                              </div>
+                              <div>
+                                <div style={{ fontSize: '13px', fontWeight: 600, color: '#1e293b' }}>
+                                  {log.action?.replace(/_/g, ' ')}
+                                </div>
+                                <div style={{ fontSize: '12px', color: '#64748b', marginTop: '2px' }}>
+                                  By <strong>{log.actor_name || 'System'}</strong> • {log.entity_type} {log.entity_id ? `#${log.entity_id}` : ''}
+                                </div>
+                              </div>
+                            </div>
+                            <div style={{ textAlign: 'right' }}>
+                              <span style={{ fontSize: '11px', color: '#94a3b8', display: 'block' }}>
+                                {logTime}
+                              </span>
+                              <span style={{ 
+                                display: 'inline-block',
+                                marginTop: '3px',
+                                padding: '2px 8px',
+                                borderRadius: '4px',
+                                fontSize: '11px',
+                                fontWeight: 600,
+                                backgroundColor: log.action?.includes('APPROV') ? '#dcfce7' : log.action?.includes('REJECT') ? '#fee2e2' : '#f1f5f9',
+                                color: log.action?.includes('APPROV') ? '#16a34a' : log.action?.includes('REJECT') ? '#dc2626' : '#475569'
+                              }}>
+                                Recorded
+                              </span>
+                            </div>
+                          </div>
+                        );
+                      })
+                    ) : (
+                      <div className="dash-empty-state">
+                        <Clock size={28} color="#94a3b8" />
+                        <span>No matching action logs recorded.</span>
+                      </div>
+                    )}
+                  </div>
                 )}
 
               </div>

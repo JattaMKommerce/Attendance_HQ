@@ -2,17 +2,18 @@ import React, { useState, useEffect, useRef } from 'react';
 import { Scanner } from '@yudiel/react-qr-scanner';
 import { X, QrCode, CheckCircle2, AlertCircle, Camera, Loader2, Sparkles, RefreshCw } from 'lucide-react';
 import employeePortalApi from '../../services/employeePortalApi';
+import { usePunchProof } from './PunchProof';
 import './QrAttendanceScannerModal.css';
 
 export default function QrAttendanceScannerModal({ 
   isOpen, 
   onClose, 
   onSuccess, 
-  isCheckedIn = false,
-  isCheckedOut = false,
-  employee
+  isCheckedIn = false
 }) {
   const [processing, setProcessing] = useState(false);
+  const [awaitingProof, setAwaitingProof] = useState(false);
+  const { capturePunchProof, punchProofModal } = usePunchProof();
   const [scanResult, setScanResult] = useState(null);
   const [scanError, setScanError] = useState(null);
   const [hasPermissionError, setHasPermissionError] = useState(false);
@@ -121,19 +122,19 @@ export default function QrAttendanceScannerModal({
     try {
       let res;
       const punchType = isCheckedIn ? 'check-out' : 'check-in';
+      // Release the back camera (scanner) before the selfie opens the front one.
+      setAwaitingProof(true);
+      let proof;
+      try {
+        proof = await capturePunchProof(isCheckedIn ? 'out' : 'in');
+      } finally {
+        setAwaitingProof(false);
+      }
 
       if (isCheckedIn) {
-        res = await employeePortalApi.checkOut({ 
-          source: 'qr', 
-          qr_code: attendanceCode,
-          timestamp: new Date().toISOString()
-        });
+        res = await employeePortalApi.checkOut({ source: 'qr', qr_code: attendanceCode, ...proof });
       } else {
-        res = await employeePortalApi.checkIn({ 
-          source: 'qr', 
-          qr_code: attendanceCode,
-          timestamp: new Date().toISOString()
-        });
+        res = await employeePortalApi.checkIn({ source: 'qr', qr_code: attendanceCode, ...proof });
       }
 
       const punchTime = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
@@ -154,6 +155,7 @@ export default function QrAttendanceScannerModal({
       }, 2500);
 
     } catch (err) {
+      if (err.cancelled) { setProcessing(false); return; }
       console.error('QR Punch Error:', err);
       const msg = err.response?.data?.message || err.message || 'Unable to record attendance punch.';
       setScanError(msg);
@@ -170,6 +172,8 @@ export default function QrAttendanceScannerModal({
   };
 
   return (
+    <>
+    {punchProofModal}
     <div className="qr-scanner-overlay" onClick={handleClose}>
       <div className="qr-scanner-modal" onClick={e => e.stopPropagation()}>
         {/* Header */}
@@ -214,7 +218,7 @@ export default function QrAttendanceScannerModal({
             </div>
           ) : (
             <div className="qr-camera-container" ref={cameraBoxRef}>
-              <Scanner
+              {!awaitingProof && <Scanner
                 onScan={handleScan}
                 onError={(err) => {
                   console.warn('Scanner warning:', err?.message);
@@ -228,7 +232,7 @@ export default function QrAttendanceScannerModal({
                 styles={{
                   container: { width: '100%', height: '100%', borderRadius: '16px', overflow: 'hidden' }
                 }}
-              />
+              />}
 
               {/* Viewfinder Target Overlays */}
               <div className="qr-target-box">
@@ -271,5 +275,6 @@ export default function QrAttendanceScannerModal({
         )}
       </div>
     </div>
+    </>
   );
 }

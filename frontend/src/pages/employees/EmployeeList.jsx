@@ -1,12 +1,14 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { 
   Users, Plus, Search, Filter, ArrowLeft, Mail, 
-  ExternalLink, CheckCircle, AlertTriangle, Check, Copy, X, Trash2
+  ExternalLink, CheckCircle, AlertTriangle, Check, Copy, X, Trash2,
+  ChevronUp, ChevronDown
 } from 'lucide-react';
 import { getEmployees, resendInvitation, deleteEmployee } from '../../services/employeeApi';
 import '../../styles/components.css';
 
+import ExportMenu from '../../components/common/ExportMenu';
 const EmployeeList = () => {
   const navigate = useNavigate();
   const [employees, setEmployees] = useState([]);
@@ -19,6 +21,57 @@ const EmployeeList = () => {
   const [deletingId, setDeletingId] = useState(null);
   const [actionAlert, setActionAlert] = useState(null);
   const [copiedLink, setCopiedLink] = useState(false);
+
+  // Sorting & Date-Range Controls
+  const [sortField, setSortField] = useState('first_name');
+  const [sortOrder, setSortOrder] = useState('asc'); // asc | desc
+  const [startDate, setStartDate] = useState('');
+  const [endDate, setEndDate] = useState('');
+
+  const handleSort = (field) => {
+    if (sortField === field) {
+      setSortOrder(o => o === 'asc' ? 'desc' : 'asc');
+    } else {
+      setSortField(field);
+      setSortOrder('asc');
+    }
+  };
+
+  const sortedEmployees = useMemo(() => {
+    let list = [...employees];
+    if (startDate) {
+      list = list.filter(e => !e.joining_date || e.joining_date >= startDate);
+    }
+    if (endDate) {
+      list = list.filter(e => !e.joining_date || e.joining_date <= endDate);
+    }
+    list.sort((a, b) => {
+      let vA = a[sortField];
+      let vB = b[sortField];
+      if (sortField === 'name') {
+        vA = `${a.first_name || ''} ${a.last_name || ''}`;
+        vB = `${b.first_name || ''} ${b.last_name || ''}`;
+      }
+      if (vA == null) vA = '';
+      if (vB == null) vB = '';
+      if (vA < vB) return sortOrder === 'asc' ? -1 : 1;
+      if (vA > vB) return sortOrder === 'asc' ? 1 : -1;
+      return 0;
+    });
+    return list;
+  }, [employees, startDate, endDate, sortField, sortOrder]);
+
+  const exportColumns = [
+    { key: 'employee_code', label: 'Employee Code' },
+    { key: 'name', label: 'Full Name', value: (e) => `${e.first_name || ''} ${e.last_name || ''}`.trim() },
+    { key: 'email', label: 'Email' },
+    { key: 'phone', label: 'Phone' },
+    { key: 'department_name', label: 'Department' },
+    { key: 'designation_name', label: 'Designation' },
+    { key: 'status', label: 'Status' },
+    { key: 'joining_date', label: 'Joining Date', format: (v) => (v ? new Date(v).toISOString().slice(0, 10) : '') }
+  ];
+
 
   const fetchEmployees = async () => {
     try {
@@ -197,8 +250,8 @@ const EmployeeList = () => {
       )}
 
       <div className="card" style={{ marginBottom: '24px' }}>
-        <div className="card-header" style={{ display: 'flex', gap: '16px', alignItems: 'center' }}>
-          <div style={{ position: 'relative', flex: 1, maxWidth: '400px' }}>
+        <div className="card-header" style={{ display: 'flex', gap: '16px', alignItems: 'center', flexWrap: 'wrap' }}>
+          <div style={{ position: 'relative', flex: 1, minWidth: '220px', maxWidth: '350px' }}>
             <Search size={16} style={{ position: 'absolute', left: '12px', top: '12px', color: 'var(--text-muted)' }} />
             <input
               type="text"
@@ -209,10 +262,40 @@ const EmployeeList = () => {
               onChange={(e) => setSearch(e.target.value)}
             />
           </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '13px', color: '#64748b' }}>
+            <span>Joining:</span>
+            <input
+              type="date"
+              className="input-control"
+              value={startDate}
+              onChange={(e) => setStartDate(e.target.value)}
+              title="Start Joining Date"
+              style={{ padding: '6px 8px', fontSize: '12px' }}
+            />
+            <span>to</span>
+            <input
+              type="date"
+              className="input-control"
+              value={endDate}
+              onChange={(e) => setEndDate(e.target.value)}
+              title="End Joining Date"
+              style={{ padding: '6px 8px', fontSize: '12px' }}
+            />
+          </div>
+
           <button className="btn btn-secondary" onClick={() => fetchEmployees()}>
             <Filter size={16} />
             Refresh
           </button>
+
+          <ExportMenu
+            title="Employees"
+            fileName={`employees_${new Date().toISOString().slice(0, 10)}`}
+            columns={exportColumns}
+            rows={sortedEmployees}
+            style={{ marginLeft: 'auto' }}
+          />
         </div>
 
         {error && (
@@ -225,12 +308,24 @@ const EmployeeList = () => {
           <table className="table">
             <thead>
               <tr>
-                <th>Employee Code</th>
-                <th>Name</th>
-                <th>Email</th>
-                <th>Department</th>
-                <th>Designation</th>
-                <th>Status</th>
+                <th onClick={() => handleSort('employee_code')} style={{ cursor: 'pointer', userSelect: 'none' }}>
+                  Employee Code {sortField === 'employee_code' ? (sortOrder === 'asc' ? '▲' : '▼') : ''}
+                </th>
+                <th onClick={() => handleSort('first_name')} style={{ cursor: 'pointer', userSelect: 'none' }}>
+                  Name {sortField === 'first_name' ? (sortOrder === 'asc' ? '▲' : '▼') : ''}
+                </th>
+                <th onClick={() => handleSort('email')} style={{ cursor: 'pointer', userSelect: 'none' }}>
+                  Email {sortField === 'email' ? (sortOrder === 'asc' ? '▲' : '▼') : ''}
+                </th>
+                <th onClick={() => handleSort('department_name')} style={{ cursor: 'pointer', userSelect: 'none' }}>
+                  Department {sortField === 'department_name' ? (sortOrder === 'asc' ? '▲' : '▼') : ''}
+                </th>
+                <th onClick={() => handleSort('designation_name')} style={{ cursor: 'pointer', userSelect: 'none' }}>
+                  Designation {sortField === 'designation_name' ? (sortOrder === 'asc' ? '▲' : '▼') : ''}
+                </th>
+                <th onClick={() => handleSort('status')} style={{ cursor: 'pointer', userSelect: 'none' }}>
+                  Status {sortField === 'status' ? (sortOrder === 'asc' ? '▲' : '▼') : ''}
+                </th>
                 <th style={{ textAlign: 'right' }}>Actions</th>
               </tr>
             </thead>
@@ -239,16 +334,16 @@ const EmployeeList = () => {
                 <tr>
                   <td colSpan="7" style={{ textAlign: 'center', padding: '40px' }}>Loading employees...</td>
                 </tr>
-              ) : employees.length === 0 ? (
+              ) : sortedEmployees.length === 0 ? (
                 <tr>
                   <td colSpan="7">
                     <div className="empty-state">
                       <Users size={48} className="empty-state-icon" />
                       <h3 className="empty-state-title">No employees found</h3>
                       <p className="empty-state-desc">
-                        {search ? "No employees match your search criteria." : "Get started by adding your first employee to the organization."}
+                        {search || startDate || endDate ? "No employees match your search/filter criteria." : "Get started by adding your first employee to the organization."}
                       </p>
-                      {!search && (
+                      {!search && !startDate && !endDate && (
                         <button className="btn btn-primary" onClick={() => navigate('/app/employees/new')}>
                           <Plus size={16} /> Add Employee
                         </button>
@@ -257,7 +352,7 @@ const EmployeeList = () => {
                   </td>
                 </tr>
               ) : (
-                employees.map(emp => (
+                sortedEmployees.map(emp => (
                   <tr 
                     key={emp.id} 
                     style={{ cursor: 'pointer' }}

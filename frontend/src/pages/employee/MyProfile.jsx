@@ -19,7 +19,11 @@ import {
   Clock,
   CheckCircle,
   AlertCircle,
-  RefreshCw
+  RefreshCw,
+  Eye,
+  EyeOff,
+  ShieldCheck,
+  FileText
 } from 'lucide-react';
 import { employeePortalApi } from '../../services/employeePortalApi';
 import { getFileUrl } from '../../services/api';
@@ -33,6 +37,7 @@ const MyProfile = () => {
   const [activeTab, setActiveTab] = useState('personal');
   const [profile, setProfile] = useState(null);
   const [formData, setFormData] = useState({});
+  const [showAadhaar, setShowAadhaar] = useState(false);
   const [error, setError] = useState(null);
   const [success, setSuccess] = useState(null);
 
@@ -50,8 +55,22 @@ const MyProfile = () => {
           permanent_address: emp.permanent_address || '',
           emergency_contact_name: emp.emergency_contact_name || '',
           emergency_contact_phone: emp.emergency_contact_phone || '',
+          emergency_contact_relationship: emp.emergency_contact_relationship || '',
+          emergency_contact_2_name: emp.emergency_contact_2_name || '',
+          emergency_contact_2_phone: emp.emergency_contact_2_phone || '',
+          emergency_contact_2_relationship: emp.emergency_contact_2_relationship || '',
+          nominee_name: emp.nominee_name || '',
+          nominee_relationship: emp.nominee_relationship || '',
+          nominee_dob: emp.nominee_dob ? emp.nominee_dob.slice(0, 10) : '',
+          pan_number: emp.pan_number || '',
+          aadhaar_number: emp.aadhaar_number || '',
+          passport_number: emp.passport_number || '',
           blood_group: emp.blood_group || '',
-          marital_status: emp.marital_status || ''
+          marital_status: emp.marital_status || '',
+          bank_name: emp.bank_name || '',
+          account_number: emp.account_number || '',
+          ifsc_code: emp.ifsc_code || '',
+          uan_number: emp.uan_number || ''
         });
       }
     } catch (err) {
@@ -97,8 +116,22 @@ const MyProfile = () => {
         permanent_address: profile.permanent_address || '',
         emergency_contact_name: profile.emergency_contact_name || '',
         emergency_contact_phone: profile.emergency_contact_phone || '',
+        emergency_contact_relationship: profile.emergency_contact_relationship || '',
+        emergency_contact_2_name: profile.emergency_contact_2_name || '',
+        emergency_contact_2_phone: profile.emergency_contact_2_phone || '',
+        emergency_contact_2_relationship: profile.emergency_contact_2_relationship || '',
+        nominee_name: profile.nominee_name || '',
+        nominee_relationship: profile.nominee_relationship || '',
+        nominee_dob: profile.nominee_dob ? profile.nominee_dob.slice(0, 10) : '',
+        pan_number: profile.pan_number || '',
+        aadhaar_number: profile.aadhaar_number || '',
+        passport_number: profile.passport_number || '',
         blood_group: profile.blood_group || '',
-        marital_status: profile.marital_status || ''
+        marital_status: profile.marital_status || '',
+        bank_name: profile.bank_name || '',
+        account_number: profile.account_number || '',
+        ifsc_code: profile.ifsc_code || '',
+        uan_number: profile.uan_number || ''
       });
     }
     setEditMode(false);
@@ -498,6 +531,222 @@ const MyProfile = () => {
                   <div style={readOnlyBoxStyle}>{profile.emergency_contact_phone || 'Not provided'}</div>
                 )}
               </div>
+
+              <div>
+                <label style={fieldLabelStyle}>Relationship</label>
+                {editMode ? (
+                  <select
+                    value={formData.emergency_contact_relationship}
+                    onChange={(e) => handleInputChange('emergency_contact_relationship', e.target.value)}
+                    style={inputStyle}
+                  >
+                    <option value="">Select relationship</option>
+                    <option value="Spouse">Spouse</option>
+                    <option value="Parent">Parent</option>
+                    <option value="Sibling">Sibling</option>
+                    <option value="Child">Child</option>
+                    <option value="Friend">Friend</option>
+                    <option value="Other">Other</option>
+                  </select>
+                ) : (
+                  <div style={readOnlyBoxStyle}>{profile.emergency_contact_relationship || 'Not specified'}</div>
+                )}
+              </div>
+            </div>
+
+            {/* Emergency Contact 2 */}
+            <div style={{ marginTop: '16px', paddingTop: '16px', borderTop: '1px dashed #e2e8f0' }}>
+              <div style={{ fontSize: '13px', fontWeight: 600, color: '#334155', marginBottom: '12px' }}>
+                Secondary Emergency Contact (Contact #2)
+              </div>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '16px' }}>
+                <div>
+                  <label style={fieldLabelStyle}>Contact 2 Person Name</label>
+                  {editMode ? (
+                    <input
+                      type="text"
+                      value={formData.emergency_contact_2_name}
+                      onChange={(e) => handleInputChange('emergency_contact_2_name', e.target.value)}
+                      style={inputStyle}
+                      placeholder="e.g. Spouse / Sibling / Friend"
+                    />
+                  ) : (
+                    <div style={readOnlyBoxStyle}>{profile.emergency_contact_2_name || 'Not provided'}</div>
+                  )}
+                </div>
+
+                <div>
+                  <label style={fieldLabelStyle}>Contact 2 Phone Number</label>
+                  {editMode ? (
+                    <input
+                      type="text"
+                      maxLength={10}
+                      value={formData.emergency_contact_2_phone}
+                      onChange={(e) => handleInputChange('emergency_contact_2_phone', e.target.value)}
+                      style={inputStyle}
+                      placeholder="10-digit mobile number"
+                    />
+                  ) : (
+                    <div style={readOnlyBoxStyle}>{profile.emergency_contact_2_phone || 'Not provided'}</div>
+                  )}
+                </div>
+
+                <div>
+                  <label style={fieldLabelStyle}>Contact 2 Relationship</label>
+                  {editMode ? (
+                    <select
+                      value={formData.emergency_contact_2_relationship}
+                      onChange={(e) => handleInputChange('emergency_contact_2_relationship', e.target.value)}
+                      style={inputStyle}
+                    >
+                      <option value="">Select relationship</option>
+                      <option value="Spouse">Spouse</option>
+                      <option value="Parent">Parent</option>
+                      <option value="Sibling">Sibling</option>
+                      <option value="Child">Child</option>
+                      <option value="Friend">Friend</option>
+                      <option value="Other">Other</option>
+                    </select>
+                  ) : (
+                    <div style={readOnlyBoxStyle}>{profile.emergency_contact_2_relationship || 'Not specified'}</div>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Identity & KYC Details */}
+          <div style={{ backgroundColor: '#ffffff', borderRadius: '14px', border: '1px solid #e2e8f0', padding: '20px' }}>
+            <h3 style={{ margin: '0 0 16px 0', fontSize: '15px', fontWeight: 600, color: '#0f172a', display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <ShieldCheck size={16} color="#2563eb" />
+              Identity & KYC Proofs
+            </h3>
+
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '16px' }}>
+              <div>
+                <label style={fieldLabelStyle}>PAN Number</label>
+                {editMode ? (
+                  <input
+                    type="text"
+                    value={formData.pan_number}
+                    onChange={(e) => handleInputChange('pan_number', e.target.value.toUpperCase())}
+                    style={{ ...inputStyle, textTransform: 'uppercase', letterSpacing: '1px' }}
+                    placeholder="e.g. ABCDE1234F"
+                    maxLength={10}
+                  />
+                ) : (
+                  <div style={readOnlyBoxStyle}>{profile.pan_number || 'Not provided'}</div>
+                )}
+              </div>
+
+              <div>
+                <label style={fieldLabelStyle}>Aadhaar Number (Masked)</label>
+                {editMode ? (
+                  <input
+                    type="text"
+                    value={formData.aadhaar_number}
+                    onChange={(e) => handleInputChange('aadhaar_number', e.target.value)}
+                    style={inputStyle}
+                    placeholder="12-digit Aadhaar number"
+                    maxLength={12}
+                  />
+                ) : (
+                  <div style={{ ...readOnlyBoxStyle, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <span>
+                      {profile.aadhaar_number
+                        ? (showAadhaar ? profile.aadhaar_number : `•••• •••• ${String(profile.aadhaar_number).slice(-4)}`)
+                        : 'Not provided'}
+                    </span>
+                    {profile.aadhaar_number && (
+                      <button
+                        type="button"
+                        onClick={() => setShowAadhaar(!showAadhaar)}
+                        style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#64748b', display: 'flex', alignItems: 'center' }}
+                      >
+                        {showAadhaar ? <EyeOff size={15} /> : <Eye size={15} />}
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              <div>
+                <label style={fieldLabelStyle}>Passport / Voter ID (Optional)</label>
+                {editMode ? (
+                  <input
+                    type="text"
+                    value={formData.passport_number}
+                    onChange={(e) => handleInputChange('passport_number', e.target.value.toUpperCase())}
+                    style={{ ...inputStyle, textTransform: 'uppercase' }}
+                    placeholder="e.g. Z1234567"
+                  />
+                ) : (
+                  <div style={readOnlyBoxStyle}>{profile.passport_number || 'Not provided'}</div>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* Nominee Details */}
+          <div style={{ backgroundColor: '#ffffff', borderRadius: '14px', border: '1px solid #e2e8f0', padding: '20px' }}>
+            <h3 style={{ margin: '0 0 16px 0', fontSize: '15px', fontWeight: 600, color: '#0f172a', display: 'flex', alignItems: 'center', gap: '8px' }}>
+              <Users size={16} color="#7c3aed" />
+              Insurance & PF Nominee Details
+            </h3>
+
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: '16px' }}>
+              <div>
+                <label style={fieldLabelStyle}>Nominee Name</label>
+                {editMode ? (
+                  <input
+                    type="text"
+                    value={formData.nominee_name}
+                    onChange={(e) => handleInputChange('nominee_name', e.target.value)}
+                    style={inputStyle}
+                    placeholder="Full name of nominee"
+                  />
+                ) : (
+                  <div style={readOnlyBoxStyle}>{profile.nominee_name || 'Not provided'}</div>
+                )}
+              </div>
+
+              <div>
+                <label style={fieldLabelStyle}>Nominee Relationship</label>
+                {editMode ? (
+                  <select
+                    value={formData.nominee_relationship}
+                    onChange={(e) => handleInputChange('nominee_relationship', e.target.value)}
+                    style={inputStyle}
+                  >
+                    <option value="">Select relationship</option>
+                    <option value="Spouse">Spouse</option>
+                    <option value="Father">Father</option>
+                    <option value="Mother">Mother</option>
+                    <option value="Son">Son</option>
+                    <option value="Daughter">Daughter</option>
+                    <option value="Sibling">Sibling</option>
+                    <option value="Other">Other</option>
+                  </select>
+                ) : (
+                  <div style={readOnlyBoxStyle}>{profile.nominee_relationship || 'Not specified'}</div>
+                )}
+              </div>
+
+              <div>
+                <label style={fieldLabelStyle}>Nominee Date of Birth</label>
+                {editMode ? (
+                  <input
+                    type="date"
+                    value={formData.nominee_dob}
+                    onChange={(e) => handleInputChange('nominee_dob', e.target.value)}
+                    style={inputStyle}
+                  />
+                ) : (
+                  <div style={readOnlyBoxStyle}>
+                    {profile.nominee_dob ? new Date(profile.nominee_dob).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : 'Not provided'}
+                  </div>
+                )}
+              </div>
             </div>
           </div>
         </div>
@@ -545,6 +794,23 @@ const MyProfile = () => {
               <label style={fieldLabelStyle}>Reporting Manager</label>
               <div style={readOnlyBoxStyle}>{profile.manager_name || 'HR Management'}</div>
             </div>
+
+            <div>
+              <label style={fieldLabelStyle}>Work Location</label>
+              <div style={readOnlyBoxStyle}>{profile.work_location || 'Corporate HQ / Onsite'}</div>
+            </div>
+
+            <div>
+              <label style={fieldLabelStyle}>Probation Period</label>
+              <div style={readOnlyBoxStyle}>{profile.probation_period_days ? `${profile.probation_period_days} Days` : '90 Days'}</div>
+            </div>
+
+            <div>
+              <label style={fieldLabelStyle}>Scheduled Shift</label>
+              <div style={readOnlyBoxStyle}>
+                {profile.shift_name || 'General Day Shift'} ({profile.shift_start_time ? String(profile.shift_start_time).slice(0, 5) : '09:30'} - {profile.shift_end_time ? String(profile.shift_end_time).slice(0, 5) : '18:30'})
+              </div>
+            </div>
           </div>
         </div>
       )}
@@ -556,30 +822,42 @@ const MyProfile = () => {
             <h3 style={{ margin: 0, fontSize: '15px', fontWeight: 600, color: '#0f172a' }}>
               Disbursement Account Information
             </h3>
-            <span style={{ fontSize: '12px', color: '#64748b' }}>Verified by Finance</span>
+            <span style={{ fontSize: '12px', color: '#64748b' }}>Changed only by HR</span>
           </div>
 
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '16px' }}>
             <div>
               <label style={fieldLabelStyle}>Bank Name</label>
-              <div style={readOnlyBoxStyle}>{profile.bank_name || 'HDFC Bank'}</div>
+              <div style={readOnlyBoxStyle}>{profile.bank_name || 'Not added'}</div>
             </div>
 
             <div>
               <label style={fieldLabelStyle}>Account Number</label>
               <div style={readOnlyBoxStyle}>
-                {profile.account_number ? `•••• ${profile.account_number.slice(-4)}` : '•••• 4892'}
+                {profile.account_number ? `•••• ${String(profile.account_number).slice(-4)}` : 'Not added'}
               </div>
             </div>
 
             <div>
               <label style={fieldLabelStyle}>IFSC Code</label>
-              <div style={readOnlyBoxStyle}>{profile.ifsc_code || 'HDFC0001234'}</div>
+              <div style={readOnlyBoxStyle}>{profile.ifsc_code || 'Not added'}</div>
+            </div>
+
+            <div>
+              <label style={fieldLabelStyle}>Provident Fund (PF) Status</label>
+              <div style={readOnlyBoxStyle}>
+                {profile.pf_applicable !== 0 ? 'Applicable (12% Deduction)' : 'Disabled / Not Applicable (₹0)'}
+              </div>
             </div>
 
             <div>
               <label style={fieldLabelStyle}>UAN / PF Number</label>
-              <div style={readOnlyBoxStyle}>{profile.uan_number || '101234567890'}</div>
+              <div style={readOnlyBoxStyle}>{profile.uan_number || (profile.pf_applicable === 0 ? 'Not Applicable' : 'Pending Allocation')}</div>
+            </div>
+
+            <div>
+              <label style={fieldLabelStyle}>ESI Number</label>
+              <div style={readOnlyBoxStyle}>{profile.esi_number || 'Not Applicable'}</div>
             </div>
           </div>
 

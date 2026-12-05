@@ -1,13 +1,14 @@
 import React, { useState, useEffect } from 'react';
 import { 
-  Briefcase, Settings, CalendarDays, Download, IndianRupee, 
-  Clock, Sparkles, BarChart2, Filter, Search, Printer,
+  Briefcase, Settings, CalendarDays, IndianRupee, 
+  Sparkles, BarChart2, Filter, Search,
   Eye, X, Users, CheckCircle, ChevronLeft, ChevronRight
 } from 'lucide-react';
 import { getEmployees } from '../../services/employeeApi';
 import OfficialPayslipModal from '../../components/payroll/OfficialPayslipModal';
 import './PayrollOverview.css';
 
+import ExportMenu from '../../components/common/ExportMenu';
 // ── Toast component ────────────────────────────────────────────────────────
 function Toast({ message, type = 'success', onClose }) {
   useEffect(() => { const t = setTimeout(onClose, 3000); return () => clearTimeout(t); }, [onClose]);
@@ -161,21 +162,15 @@ export default function PayrollOverview() {
   // ── CSV Export ──────────────────────────────────────────────────────────
   const formatINR = (n) => new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 }).format(n || 0);
 
-  const exportToCSV = () => {
-    if (!employees.length) { showToast('No employee data to export.', 'error'); return; }
-    const headers = ['Employee Name','Email','Position','Employment Type','Gross Salary','Status'];
-    const rows = filteredEmployees.map(emp => [
-      emp.name, emp.email, emp.position, emp.type,
-      emp.salary, emp.status
-    ].map(v => `"${v}"`).join(','));
-    const csv  = [headers.join(','), ...rows].join('\n');
-    const blob = new Blob([csv], { type: 'text/csv' });
-    const url  = URL.createObjectURL(blob);
-    const a    = document.createElement('a'); a.href = url;
-    a.download = `Payroll_${monthName}_${selectedYear}.csv`; a.click();
-    URL.revokeObjectURL(url);
-    showToast(`Exported ${filteredEmployees.length} records as CSV.`);
-  };
+  const exportColumns = [
+    { key: 'name', label: 'Employee Name' },
+    { key: 'email', label: 'Email' },
+    { key: 'position', label: 'Position' },
+    { key: 'type', label: 'Employment Type' },
+    { key: 'salary', label: 'Gross Salary', numeric: true },
+    { key: 'status', label: 'Status' }
+  ];
+
 
   // ── Print handler ──────────────────────────────────────────────────────
   const handlePrint = (emp) => {
@@ -381,7 +376,14 @@ export default function PayrollOverview() {
             )}
           </div>
 
-          <button className="stella-btn primary" onClick={exportToCSV}><Download size={16} /> Export CSV</button>
+          <ExportMenu
+            title={`Payroll ${monthName} ${selectedYear}`}
+            fileName={`Payroll_${monthName}_${selectedYear}`}
+            columns={exportColumns}
+            rows={filteredEmployees}
+            onDone={(msg) => showToast(msg)}
+            onError={(msg) => showToast(msg, 'error')}
+          />
         </div>
       </div>
 

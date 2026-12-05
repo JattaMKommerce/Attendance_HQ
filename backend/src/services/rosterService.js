@@ -93,6 +93,19 @@ class RosterService {
       }
 
       await connection.commit();
+
+      try {
+        const notificationService = require('./notificationService');
+        await notificationService.notifyEmployees(employeeIds, {
+          title: 'Shift Schedule Assigned 🕒',
+          message: `Your work shift schedule for ${startDate} to ${endDate} has been updated.`,
+          type: 'roster_assigned',
+          actionUrl: '/app/employee/roster'
+        });
+      } catch (notifErr) {
+        console.warn('[RosterService] Failed to notify employees of bulk assignment:', notifErr.message);
+      }
+
       return { message: 'Roster updated successfully' };
     } catch (error) {
       await connection.rollback();
@@ -119,6 +132,19 @@ class RosterService {
       WHERE id = ?
     `, [shiftId || null, isWeekOff || false, status || roster.status, auditReason || roster.audit_reason, rosterId]);
 
+    try {
+      const notificationService = require('./notificationService');
+      const dateStr = roster.roster_date ? new Date(roster.roster_date).toISOString().split('T')[0] : '';
+      await notificationService.notifyEmployee(roster.employee_id, {
+        title: 'Shift Schedule Modified 🕒',
+        message: `Your work shift schedule for ${dateStr} has been updated by Administration.${auditReason ? ` Note: ${auditReason}` : ''}`,
+        type: 'roster_updated',
+        actionUrl: '/app/employee/roster'
+      });
+    } catch (notifErr) {
+      console.warn('[RosterService] Failed to notify employee of individual roster update:', notifErr.message);
+    }
+
     return { message: 'Roster updated successfully' };
   }
 
@@ -140,6 +166,19 @@ class RosterService {
       `, [organizationId, ...employeeIds, startDate, endDate]);
 
       await connection.commit();
+
+      try {
+        const notificationService = require('./notificationService');
+        await notificationService.notifyEmployees(employeeIds, {
+          title: 'Work Roster Published 📅',
+          message: `Your official work shift roster for ${startDate} to ${endDate} has been published by Management.`,
+          type: 'roster_published',
+          actionUrl: '/app/employee/roster'
+        });
+      } catch (notifErr) {
+        console.warn('[RosterService] Failed to notify employees of published roster:', notifErr.message);
+      }
+
       return { message: 'Rosters published successfully' };
     } catch (error) {
       await connection.rollback();
@@ -233,6 +272,19 @@ class RosterService {
       }
 
       await connection.commit();
+
+      try {
+        const notificationService = require('./notificationService');
+        await notificationService.notifyEmployees(employeeIds, {
+          title: 'Work Schedule Template Applied 📋',
+          message: `A new shift roster template has been applied to your schedule starting ${startDate}.`,
+          type: 'roster_template',
+          actionUrl: '/app/employee/roster'
+        });
+      } catch (notifErr) {
+        console.warn('[RosterService] Failed to notify employees of template application:', notifErr.message);
+      }
+
       return { message: 'Template applied successfully' };
     } catch (error) {
       await connection.rollback();

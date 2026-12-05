@@ -418,7 +418,7 @@ async function getEmployeeTenure(organizationId, params = {}, resolvedData = {})
        e.last_name,
        e.joining_date,
        d.name as department_name,
-       DATEDIFF(CURRENT_DATE, e.joining_date) as tenure_days
+       DATEDIFF(DATE(CONVERT_TZ(UTC_TIMESTAMP(), '+00:00', '+05:30')), e.joining_date) as tenure_days
      FROM employees e
      LEFT JOIN departments d ON e.department_id = d.id
      WHERE e.organization_id = ? 

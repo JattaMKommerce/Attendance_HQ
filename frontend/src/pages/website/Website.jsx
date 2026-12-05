@@ -1,1230 +1,807 @@
-import React, { useState, useEffect, useRef, useContext } from 'react';
+import React, { useContext, useEffect, useMemo, useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
-import { AuthContext } from '../../context/AuthContext';
-import { 
-  Building2, QrCode, Smartphone, Users, DollarSign, 
-  CheckCircle2, ArrowRight, Sparkles, ChevronDown, ChevronUp,
-  Download, Lock, ShieldCheck, Play, Pause, ChevronLeft, ChevronRight,
-  MapPin, Check, Sliders, Calendar, Shield, Settings, Plus, FileText, 
-  Radio, Wifi, UserCheck, HelpCircle, ArrowUpRight, Zap
+import { QRCodeSVG } from 'qrcode.react';
+import {
+  Building2, Home, QrCode, IndianRupee, Umbrella, CalendarClock, Smartphone, UserPlus,
+  Target, Receipt, MessageSquare, Sparkles, Bot, ShieldCheck, Check, ArrowRight, Menu, X,
+  Download, ChevronDown, MapPin, Bell, Zap, CheckCircle2, Send, ListChecks, Clock, Lock
 } from 'lucide-react';
-import squarespaceHeroBg from '../../assets/squarespace_hero_bg.jpg';
+import { AuthContext } from '../../context/AuthContext';
+import BookDemoModal from '../../components/marketing/BookDemoModal';
+import heroBg from '../../assets/squarespace_hero_bg.jpg';
+import officeCheckin from '../../assets/indian_office_checkin.jpg';
 import './Website.css';
+
+/* ────────────────────────────────────────────────────────────────────────────
+   Content (kept here so marketing copy can be edited without touching layout)
+   ──────────────────────────────────────────────────────────────────────────── */
+
+const HERO = {
+  business: {
+    eyebrow: 'HR, attendance & payroll for Indian businesses',
+    title: 'Run your whole workforce from one calm place',
+    sub: 'QR attendance, statutory payroll, leave and shifts in one platform, with Stella AI clearing the busywork every morning. From a single office to many branches.',
+    primary: 'Book a demo',
+    secondary: 'See how it works',
+    proof: ['No biometric hardware', 'EPF · ESIC · PT · TDS built in', 'Android app + iPhone web app', 'Stella AI on every screen']
+  },
+  individual: {
+    eyebrow: 'For households, freelancers & small teams',
+    title: 'Manage the people who help you, minus the paperwork',
+    sub: 'Track attendance, leave, advances and salary for your cook, driver, nanny or small team, right from your phone. Clear records, no arguments at month end.',
+    primary: 'Start free',
+    secondary: 'Book a walkthrough',
+    proof: ['Free to start', 'Works on any smartphone', 'Salary slips in one tap', 'Mark attendance in one tap']
+  }
+};
+
+const MODULES = [
+  {
+    icon: QrCode, title: 'QR & GPS attendance',
+    desc: 'Print a QR standee for your entrance. Staff scan with their phone and the punch is verified against office location.',
+    points: ['Geofenced to your office radius', 'Late marks & half-days computed automatically', 'Missed-punch corrections with approval']
+  },
+  {
+    icon: IndianRupee, title: 'Payroll & compliance',
+    desc: 'Monthly payroll linked to live attendance, so loss-of-pay never needs a spreadsheet again.',
+    points: ['EPF, ESIC, Professional Tax and TDS', 'Batch PDF payslips for every employee', 'Adjustments, arrears and salary structures']
+  },
+  {
+    icon: Umbrella, title: 'Leave & holiday calendar',
+    desc: 'Leave policies, balances and approvals with a built-in Indian holiday calendar for every state.',
+    points: ['Multi-level approval chains', 'Balance carry-forward rules', 'Team overlap warnings before approval']
+  },
+  {
+    icon: CalendarClock, title: 'Shifts & rosters',
+    desc: 'Day, evening and night shifts across branches, with attendance matched to the right shift every day.',
+    points: ['Rotational rosters', 'Overtime & grace periods', 'Multi-branch locations']
+  },
+  {
+    icon: Smartphone, title: 'Employee mobile app',
+    desc: 'Everything an employee needs in their pocket, signed in once and kept signed in.',
+    points: ['Punch in by QR scan', 'Apply leave, download payslips', 'Company calendar & announcements']
+  },
+  {
+    icon: UserPlus, title: 'Hiring & onboarding',
+    desc: 'From job post to day one: candidates, offers, documents, ID cards and onboarding checklists.',
+    points: ['Recruitment pipeline', 'Account activation by email', 'Auto-generated employee ID cards']
+  },
+  {
+    icon: Target, title: 'Performance & lifecycle',
+    desc: 'Probation reviews, performance plans, employee actions, separation and full & final settlement.',
+    points: ['Probation & PIP tracking', 'Disciplinary & relations records', 'Exit and F&F settlement']
+  },
+  {
+    icon: Receipt, title: 'Expenses & assets',
+    desc: 'Claims with receipts, approvals and reimbursement, plus a register of every laptop and phone issued.',
+    points: ['Expense approvals', 'Asset assignment & return', 'Document vault per employee']
+  },
+  {
+    icon: MessageSquare, title: 'Social feed & team chat',
+    desc: 'A company feed for wins, birthdays and announcements, and a team chat that keeps work off personal WhatsApp.',
+    points: ['Celebrations & milestones', 'Announcements with read status', 'Department chat rooms']
+  }
+];
+
+const AUDIENCES = [
+  {
+    key: 'business',
+    icon: Building2,
+    tag: 'B2B · Businesses',
+    title: 'For companies with 10 to 1,000+ employees',
+    desc: 'HR teams, founders and finance heads who want attendance, leave and payroll to run themselves.',
+    points: [
+      'Seven role levels, from owner to employee',
+      'Multi-branch attendance with geofencing',
+      'Statutory Indian payroll and payslips',
+      'Stella AI daily briefing for HR and managers',
+      'Dedicated onboarding and data import'
+    ],
+    cta: 'Book a business demo'
+  },
+  {
+    key: 'individual',
+    icon: Home,
+    tag: 'B2C · Individuals',
+    title: 'For households, freelancers and micro-teams',
+    desc: 'Anyone who pays a few people every month and wants clear attendance and salary records.',
+    points: [
+      'Home staff: cook, driver, nanny, housekeeping',
+      'Attendance by QR on the helper’s phone',
+      'Advances, deductions and monthly salary slips',
+      'Leave and holiday tracking without a notebook',
+      'Free to start, upgrade only when you grow'
+    ],
+    cta: 'Start free'
+  }
+];
+
+const STELLA_DEMO = [
+  {
+    prompt: 'What should I do today?',
+    reply: [
+      'Good morning! 2 things need you first:',
+      '🔴 4 leave requests: 3 are low risk and can be approved in one click.',
+      '🔴 6 people have not punched in. Send everyone a reminder?',
+      '🟢 2 birthdays this week. Post wishes on the feed.',
+      'Doing these from your briefing saves about 25 minutes.'
+    ]
+  },
+  {
+    prompt: 'Approve low-risk leaves',
+    reply: [
+      'I found 3 low-risk requests: Anil (1 day), Fatima (2 days), Joseph (1 day).',
+      'Each is 2 days or less, has balance, and no teammate is already off.',
+      '✅ Approved all 3 and notified each employee.'
+    ]
+  },
+  {
+    prompt: 'Who has been absent 3 days in a row?',
+    reply: [
+      '2 employees have 3+ consecutive absences:',
+      '• Ramesh K. (Warehouse) — 4 days',
+      '• Divya S. (Sales) — 3 days',
+      'Want me to notify their managers?'
+    ]
+  },
+  {
+    prompt: 'Onboard Rahul as Sales Executive',
+    reply: [
+      'Created Rahul’s profile, employee ID and login.',
+      'Assigned Sales department, leave balances and the onboarding checklist.',
+      '📧 Activation email sent with the app download link.'
+    ]
+  }
+];
+
+const STEPS = {
+  business: [
+    { title: 'Book a 20-minute demo', desc: 'We walk through your attendance, leave and payroll rules on a workspace set up for you.' },
+    { title: 'Add your team', desc: 'Add employees in the portal, or ask Stella to onboard several at once by chat. Activation emails go out automatically.' },
+    { title: 'Go live in days', desc: 'Print your QR standee, share the app link, and run your first payroll on real attendance.' }
+  ],
+  individual: [
+    { title: 'Create your free account', desc: 'Sign up with your email. Your personal workspace is ready instantly.' },
+    { title: 'Add the people you pay', desc: 'Add each helper with their salary and weekly off. They get a simple app login.' },
+    { title: 'Relax at month end', desc: 'Attendance, leave and advances add up on their own. Share a salary slip in one tap.' }
+  ]
+};
+
+const PLANS = {
+  business: [
+    {
+      name: 'Starter', for: 'Single office, up to 50 employees', price: 'Custom quote', note: 'Per-employee pricing, shared on your demo call',
+      features: ['QR & GPS attendance', 'Leave & holiday calendar', 'Employee mobile app', 'Payslips & payroll', 'Email support']
+    },
+    {
+      name: 'Growth', for: '51 to 500 employees, multiple branches', price: 'Custom quote', note: 'Most teams start here', featured: true,
+      features: ['Everything in Starter', 'Shifts, rosters & multi-branch', 'Statutory compliance reports', 'Stella AI briefing & automations', 'Priority onboarding']
+    },
+    {
+      name: 'Enterprise', for: '500+ employees or custom needs', price: 'Custom quote', note: 'Volume pricing and SLAs',
+      features: ['Everything in Growth', 'Custom roles & approval chains', 'Help moving your existing records', 'Dedicated success manager', 'Audit trails & security reviews']
+    }
+  ],
+  individual: [
+    {
+      name: 'Personal', for: 'Households and solo professionals', price: 'Free to start', note: 'No card needed',
+      features: ['Attendance by QR or one tap', 'Leave & weekly-off tracking', 'Monthly salary slips', 'Mobile app for each helper', 'Stella AI assistant']
+    },
+    {
+      name: 'Personal Plus', for: 'Multiple homes, shops or small teams', price: 'Talk to us', note: 'For when you outgrow the basics', featured: true,
+      features: ['Everything in Personal', 'Multiple locations', 'Advances & deductions ledger', 'Shift timings', 'Priority support']
+    }
+  ]
+};
+
+const FAQ = {
+  business: [
+    { q: 'Do we need biometric machines?', a: 'No. You print an office QR standee from the portal. Employees scan it with the JMK HRMS app, and the punch is checked against your office location before it is accepted. There is no hardware to buy or maintain.' },
+    { q: 'How does payroll handle EPF, ESIC, PT and TDS?', a: 'Statutory deductions are pre-configured for India: EPF, ESIC, state Professional Tax slabs and TDS. Loss-of-pay is calculated from actual attendance, so nothing needs to be copied from a spreadsheet.' },
+    { q: 'Can we manage multiple branches and shifts?', a: 'Yes. Add as many branch locations as you need, each with its own geofence, and assign employees to day, evening or night shifts. Punches are matched to the right shift to work out late marks, half days and overtime.' },
+    { q: 'How long does it take to go live?', a: 'Most teams are live within a few days of their demo: add employees, print the QR standee, share the app link. We help you set up and run your first payroll.' },
+    { q: 'Who can see what?', a: 'Access is role based, with seven levels from owner and HR admin to manager, payroll, finance and employee. Employees only ever see their own records, and every AI action is logged.' }
+  ],
+  individual: [
+    { q: 'Is it really free to start?', a: 'Yes. Create a personal workspace with your email and add the people you pay. You only talk to us about Personal Plus if you need multiple locations or extra features.' },
+    { q: 'My helper is not good with apps. Will this work?', a: 'Yes. Your helper only needs to open the app and scan the QR you stick by the door, or you can mark attendance for them yourself in one tap.' },
+    { q: 'Can I track salary advances?', a: 'Yes. Record advances and deductions as they happen, and they are applied to the month-end salary slip automatically.' },
+    { q: 'Is my data private?', a: 'Your workspace is yours alone. Each helper sees only their own attendance, leave and salary slips.' }
+  ],
+  shared: [
+    { q: 'What is Stella AI?', a: 'Stella is the assistant built into JMK HRMS. Every morning it ranks what needs your attention and offers one-click actions, like approving low-risk leave or reminding people who have not punched in. You can also just type: "who is absent today?" or "apply leave next Friday".' },
+    { q: 'Where do employees download the app?', a: 'Android users download the app directly from this site (Download app in the menu) or by scanning the QR code below. iPhone users add the web app to their home screen from Safari.' }
+  ]
+};
+
+/* ──────────────────────────────────────────────────────────────────────────── */
 
 export default function Website() {
   const navigate = useNavigate();
   const { user } = useContext(AuthContext);
 
-  // Active section tracking for the sticky pill sub-nav
-  const [activeSubNav, setActiveSubNav] = useState('templates');
-
-  // Sticky subnav visibility
-  const [isScrolled, setIsScrolled] = useState(false);
-
-  // Horizontal Carousel State
-  const [currentSlide, setCurrentSlide] = useState(0);
-  const [isPlaying, setIsPlaying] = useState(true);
-
-  // Nav Dropdowns
-  const [openNavDropdown, setOpenNavDropdown] = useState(null);
-
-  // Live IST Clock
-  const [currentTime, setCurrentTime] = useState('');
-  const [currentDate, setCurrentDate] = useState('');
-
-  // Interactive Live Simulator in Hero
-  const [punchState, setPunchState] = useState({
-    clockedIn: false,
-    timestamp: null,
-    location: 'Bengaluru Tech Park (HQ)'
-  });
-
-  // Interactive Checkboxes in Feature Directory
-  const [checkedTeams, setCheckedTeams] = useState({
-    ops: true,
-    eng: true,
-    hr: false
-  });
-
-  // Interactive Payroll Tab in Section 3
-  const [selectedTaxPill, setSelectedTaxPill] = useState('EPF');
-
-  // Interactive ROI Calculator State
-  const [employeeCount, setEmployeeCount] = useState(120);
-
-  // FAQ Accordion State
+  const [audience, setAudience] = useState('business');
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [scrolled, setScrolled] = useState(false);
+  const [demoOpen, setDemoOpen] = useState(false);
+  const [demoSegment, setDemoSegment] = useState('business');
+  const [qrOpen, setQrOpen] = useState(false);
+  const [stellaIdx, setStellaIdx] = useState(0);
   const [openFaq, setOpenFaq] = useState(0);
+  const [teamSize, setTeamSize] = useState(120);
 
-  // QR Modal for Phone Download
-  const [showQrModal, setShowQrModal] = useState(false);
+  const hero = HERO[audience];
+  const apkUrl = typeof window !== 'undefined' ? `${window.location.origin}/jmk-hrms.apk` : '/jmk-hrms.apk';
+  const faqs = useMemo(() => [...FAQ[audience], ...FAQ.shared], [audience]);
 
-  // Live Clock Effect
   useEffect(() => {
-    const updateTime = () => {
-      const now = new Date();
-      const timeStr = now.toLocaleTimeString('en-IN', {
-        timeZone: 'Asia/Kolkata',
-        hour: '2-digit',
-        minute: '2-digit',
-        second: '2-digit',
-        hour12: true
-      });
-      const dateStr = now.toLocaleDateString('en-IN', {
-        timeZone: 'Asia/Kolkata',
-        weekday: 'short',
-        day: 'numeric',
-        month: 'short',
-        year: 'numeric'
-      });
-      setCurrentTime(timeStr);
-      setCurrentDate(dateStr);
-    };
-
-    updateTime();
-    const interval = setInterval(updateTime, 1000);
-    return () => clearInterval(interval);
+    const onScroll = () => setScrolled(window.scrollY > 24);
+    onScroll();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
   }, []);
 
-  // Carousel slides data
-  const carouselSlides = [
-    {
-      id: 'qr-standee',
-      tag: 'Contactless Check-In',
-      title: 'Office QR Standee & Geofencing',
-      desc: 'Hardware-free attendance with rotating dynamic QR codes & sub-10m GPS perimeter.',
-      bg: 'linear-gradient(135deg, #1e293b 0%, #0f172a 100%)',
-      accentColor: '#10b981',
-      badgeText: 'Live Station #01',
-      stats: '0.8s Scan Speed • 99.8% Punctual',
-      icon: <QrCode size={24} color="#fff" />
-    },
-    {
-      id: 'payroll-engine',
-      tag: 'Indian Statutory V2',
-      title: '1-Click Compliant Indian Payroll',
-      desc: 'Automate EPF (12%), ESIC, State PT slabs, and TDS deductions linked directly to live muster roll.',
-      bg: 'linear-gradient(135deg, #881337 0%, #4c0519 100%)',
-      accentColor: '#f43f5e',
-      badgeText: '100% Tax Compliant',
-      stats: 'LOP Auto-Deducted • Batch PDF Slips',
-      icon: <DollarSign size={24} color="#fff" />
-    },
-    {
-      id: 'mobile-portal',
-      tag: 'Android APK & PWA',
-      title: 'Mobile Employee Self-Service',
-      desc: 'Instant leave applications, camera QR punch-in, payslip downloads, and persistent 365-day login.',
-      bg: 'linear-gradient(135deg, #312e81 0%, #1e1b4b 100%)',
-      accentColor: '#6366f1',
-      badgeText: 'Persistent Login',
-      stats: 'Camera Permission • Offline Cache',
-      icon: <Smartphone size={24} color="#fff" />
-    },
-    {
-      id: 'shift-roster',
-      tag: 'Operations & Planner',
-      title: 'Rotational Shifts & Multi-Branch',
-      desc: 'Create custom shifts (Day, Evening, Night), assign branch geofences, and manage leave balances.',
-      bg: 'linear-gradient(135deg, #064e3b 0%, #022c22 100%)',
-      accentColor: '#10b981',
-      badgeText: 'Multi-Branch Active',
-      stats: '42 Branches • Unlimited Rosters',
-      icon: <Calendar size={24} color="#fff" />
-    },
-    {
-      id: 'rbac-security',
-      tag: 'Enterprise Security',
-      title: '7-Tier RBAC & Audit Trails',
-      desc: 'Granular roles: Super Admin, Org Admin, HR Admin, Manager, Payroll Manager, Finance, and Employee.',
-      bg: 'linear-gradient(135deg, #78350f 0%, #451a03 100%)',
-      accentColor: '#f59e0b',
-      badgeText: 'ISO 27001 Aligned',
-      stats: 'TLS 1.3 Encrypted • Audit Trails',
-      icon: <ShieldCheck size={24} color="#fff" />
-    }
-  ];
+  useEffect(() => { setOpenFaq(0); }, [audience]);
 
-  // Auto-play timer for carousel
-  useEffect(() => {
-    if (!isPlaying) return;
-    const interval = setInterval(() => {
-      setCurrentSlide(prev => (prev + 1) % carouselSlides.length);
-    }, 4000);
-    return () => clearInterval(interval);
-  }, [isPlaying, carouselSlides.length]);
-
-  // Scroll listener for sticky sub-nav
-  useEffect(() => {
-    const handleScroll = () => {
-      const scrollPos = window.scrollY;
-      setIsScrolled(scrollPos > 380);
-
-      // Section tracker
-      const sections = ['templates', 'features', 'marketing', 'roi', 'faq'];
-      for (const sectionId of sections) {
-        const el = document.getElementById(sectionId);
-        if (el) {
-          const rect = el.getBoundingClientRect();
-          if (rect.top <= 200 && rect.bottom >= 200) {
-            setActiveSubNav(sectionId);
-            break;
-          }
-        }
-      }
-    };
-
-    window.addEventListener('scroll', handleScroll, { passive: true });
-    return () => window.removeEventListener('scroll', handleScroll);
-  }, []);
-
-  // Smooth scroll
   const scrollTo = (id) => {
-    setActiveSubNav(id);
-    setOpenNavDropdown(null);
-    const element = document.getElementById(id);
-    if (element) {
-      element.scrollIntoView({ behavior: 'smooth' });
-    }
+    setMenuOpen(false);
+    document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
 
-  // Simulate punch in hero
-  const handleSimulatePunch = () => {
-    if (punchState.clockedIn) {
-      setPunchState({
-        clockedIn: false,
-        timestamp: new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
-        location: 'Bengaluru Tech Park (HQ)'
-      });
-    } else {
-      setPunchState({
-        clockedIn: true,
-        timestamp: new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
-        location: 'Bengaluru Tech Park (HQ)'
-      });
-    }
+  const openDemo = (segment = audience) => {
+    setMenuOpen(false);
+    setDemoSegment(segment);
+    setDemoOpen(true);
   };
+
+  const startFree = () => navigate('/signup?type=individual');
 
   const getDashboardPath = () => {
     if (!user) return '/login';
     const roles = Array.isArray(user.roles) ? user.roles : (user.role ? [user.role] : []);
     if (roles.includes('SUPER_ADMIN')) return '/platform/dashboard';
-    const isOnlyEmployee = roles.includes('EMPLOYEE') && 
-      !roles.includes('ORG_ADMIN') && 
-      !roles.includes('HR_ADMIN') && 
-      !roles.includes('MANAGER') &&
-      !roles.includes('PAYROLL_MANAGER') &&
-      !roles.includes('FINANCE');
-    if (isOnlyEmployee) return '/app/employee/dashboard';
-    return '/app/dashboard';
+    const isOnlyEmployee = roles.includes('EMPLOYEE') &&
+      !roles.some(r => ['ORG_ADMIN', 'HR_ADMIN', 'MANAGER', 'PAYROLL_MANAGER', 'FINANCE'].includes(r));
+    return isOnlyEmployee ? '/app/employee/dashboard' : '/app/dashboard';
   };
 
-  // FAQ List
-  const faqList = [
-    {
-      q: 'How does the Contactless QR Standee work without biometric machines?',
-      a: 'Admins download and print an office QR standee from the HRMS portal to place at entrances. When employees arrive, they open the JMK HRMS mobile app and scan the code. The system cross-references the QR token with the employee\'s verified GPS coordinates (within a 50m office radius) and office network, validating attendance in under 3 seconds with zero hardware cost.'
-    },
-    {
-      q: 'Does the mobile application require repeated logins every day?',
-      a: 'No. The app uses secure long-lived enterprise tokens (persistent 365-day sessions). Once an employee logs in on their personal smartphone, they remain logged in even after phone reboots or days of inactivity, until they explicitly choose to sign out.'
-    },
-    {
-      q: 'How does Payroll V2 handle Indian statutory taxes, PF, and ESI?',
-      a: 'JMK HRMS features pre-configured Indian statutory deduction rules: Employee Provident Fund (EPF 12% subject to wage ceiling), Employee State Insurance (ESIC 0.75% / 3.25%), state-specific Professional Tax (PT slabs), and TDS calculations. Loss-of-Pay (LOP) is automatically deduced from actual attendance without manual spreadsheet imports.'
-    },
-    {
-      q: 'Can employees use their mobile camera to scan the office standee?',
-      a: 'Yes. The JMK HRMS mobile app includes native camera integration. When opening the punch screen, the app requests standard camera and location permissions. Once granted, scanning is instant. In case an employee scans via a normal phone camera, the QR directs them straight to the portal and app download page.'
-    },
-    {
-      q: 'Can multi-branch and rotational shift rosters be managed centrally?',
-      a: 'Yes. Organizations can configure unlimited branch locations with custom geofences and assign employees to rotating day, evening, or night shifts. Attendance punches are automatically matched against the employee’s active shift to compute overtime, half-days, or grace-period late marks.'
-    },
-    {
-      q: 'Where do employees download the Android mobile app?',
-      a: 'Employees can download the official production APK directly from the HRMS website navigation and footer by clicking "Download Mobile App" or visiting /jmk-hrms.apk. iOS users can also add the portal to their home screen with full PWA functionality.'
-    }
-  ];
+  const heroPrimary = () => (audience === 'business' ? openDemo('business') : startFree());
+  const heroSecondary = () => (audience === 'business' ? scrollTo('how') : openDemo('individual'));
+
+  // ROI (business only): conservative, transparent assumptions shown next to the numbers
+  const hoursSaved = Math.round(teamSize * 0.45);
+  const annualSavings = teamSize * 320 * 12;
 
   return (
-    <div className="sq-page-root">
-      
-      {/* ─────────────────────────────────────────────────────────────
-          1. TOP GLOBAL NAVIGATION (Matches Screenshot 1)
-          Interactive Frosted Mega-Menus on Dropdown Hover/Click
-          ───────────────────────────────────────────────────────────── */}
-      <header className="sq-top-nav">
-        <div className="sq-nav-wrapper">
-          
-          {/* Logo on Left */}
-          <Link to="/" className="sq-brand-link">
-            <span className="sq-brand-icon">
-              <Building2 size={22} strokeWidth={2.4} />
-            </span>
-            <span className="sq-brand-name">JMK HRMS</span>
+    <div className="jw-root">
+      {/* ── Navigation ─────────────────────────────────────────────────── */}
+      <header className={`jw-nav ${scrolled ? 'is-scrolled' : ''}`}>
+        <div className="jw-container jw-nav-inner">
+          <Link to="/" className="jw-brand" aria-label="JMK HRMS home">
+            <span className="jw-brand-mark"><Building2 size={18} strokeWidth={2.4} /></span>
+            <span>JMK HRMS</span>
           </Link>
 
-          {/* Center Dropdown Links */}
-          <nav className="sq-center-menu">
-            
-            {/* Modules Dropdown */}
-            <div 
-              className="sq-dropdown-wrapper"
-              onMouseEnter={() => setOpenNavDropdown('modules')}
-              onMouseLeave={() => setOpenNavDropdown(null)}
-            >
-              <button 
-                type="button" 
-                className="sq-menu-item"
-                onClick={() => setOpenNavDropdown(openNavDropdown === 'modules' ? null : 'modules')}
-              >
-                <span>MODULES</span>
-                <ChevronDown size={14} className={openNavDropdown === 'modules' ? 'sq-caret-up' : ''} />
-              </button>
-
-              {openNavDropdown === 'modules' && (
-                <div className="sq-dropdown-menu">
-                  <div className="sq-dropdown-item" onClick={() => scrollTo('templates')}>
-                    <QrCode size={18} className="sq-dropdown-icon" />
-                    <div>
-                      <strong>Smart QR Standee</strong>
-                      <p>Hardware-free lobby check-in & GPS geofencing</p>
-                    </div>
-                  </div>
-                  <div className="sq-dropdown-item" onClick={() => scrollTo('marketing')}>
-                    <DollarSign size={18} className="sq-dropdown-icon" />
-                    <div>
-                      <strong>Automated Payroll V2</strong>
-                      <p>1-Click Indian EPF, ESIC, PT, and TDS runs</p>
-                    </div>
-                  </div>
-                  <div className="sq-dropdown-item" onClick={() => scrollTo('features')}>
-                    <Calendar size={18} className="sq-dropdown-icon" />
-                    <div>
-                      <strong>Shift & Leave Planner</strong>
-                      <p>Rotational rosters and multi-tier approval chains</p>
-                    </div>
-                  </div>
-                </div>
-              )}
-            </div>
-
-            {/* Solutions Dropdown */}
-            <div 
-              className="sq-dropdown-wrapper"
-              onMouseEnter={() => setOpenNavDropdown('solutions')}
-              onMouseLeave={() => setOpenNavDropdown(null)}
-            >
-              <button 
-                type="button" 
-                className="sq-menu-item"
-                onClick={() => setOpenNavDropdown(openNavDropdown === 'solutions' ? null : 'solutions')}
-              >
-                <span>SOLUTIONS</span>
-                <ChevronDown size={14} className={openNavDropdown === 'solutions' ? 'sq-caret-up' : ''} />
-              </button>
-
-              {openNavDropdown === 'solutions' && (
-                <div className="sq-dropdown-menu">
-                  <div className="sq-dropdown-item" onClick={() => scrollTo('features')}>
-                    <ShieldCheck size={18} className="sq-dropdown-icon" />
-                    <div>
-                      <strong>Zero Ghost Attendance</strong>
-                      <p>Prevent proxy clock-ins with dynamic encryption</p>
-                    </div>
-                  </div>
-                  <div className="sq-dropdown-item" onClick={() => scrollTo('features')}>
-                    <MapPin size={18} className="sq-dropdown-icon" />
-                    <div>
-                      <strong>Multi-Branch Deployment</strong>
-                      <p>Central muster roll across 100+ branches</p>
-                    </div>
-                  </div>
-                </div>
-              )}
-            </div>
-
-            {/* Resources Dropdown */}
-            <div 
-              className="sq-dropdown-wrapper"
-              onMouseEnter={() => setOpenNavDropdown('resources')}
-              onMouseLeave={() => setOpenNavDropdown(null)}
-            >
-              <button 
-                type="button" 
-                className="sq-menu-item"
-                onClick={() => setOpenNavDropdown(openNavDropdown === 'resources' ? null : 'resources')}
-              >
-                <span>RESOURCES</span>
-                <ChevronDown size={14} className={openNavDropdown === 'resources' ? 'sq-caret-up' : ''} />
-              </button>
-
-              {openNavDropdown === 'resources' && (
-                <div className="sq-dropdown-menu">
-                  <a href="/jmk-hrms.apk" download className="sq-dropdown-item">
-                    <Download size={18} className="sq-dropdown-icon" />
-                    <div>
-                      <strong>Download Android APK</strong>
-                      <p>Direct download for employees and managers</p>
-                    </div>
-                  </a>
-                  <div className="sq-dropdown-item" onClick={() => scrollTo('roi')}>
-                    <Sliders size={18} className="sq-dropdown-icon" />
-                    <div>
-                      <strong>Workforce ROI Calculator</strong>
-                      <p>Calculate your team's operational time saved</p>
-                    </div>
-                  </div>
-                  <div className="sq-dropdown-item" onClick={() => scrollTo('faq')}>
-                    <HelpCircle size={18} className="sq-dropdown-icon" />
-                    <div>
-                      <strong>Help & FAQ</strong>
-                      <p>Guidance on standees, camera permissions & tax</p>
-                    </div>
-                  </div>
-                </div>
-              )}
-            </div>
-
+          <nav className="jw-nav-links" aria-label="Main">
+            <button type="button" onClick={() => scrollTo('product')}>Product</button>
+            <button type="button" onClick={() => { setAudience('business'); scrollTo('solutions'); }}>For business</button>
+            <button type="button" onClick={() => { setAudience('individual'); scrollTo('solutions'); }}>For individuals</button>
+            <button type="button" onClick={() => scrollTo('stella')}>Stella AI</button>
+            <button type="button" onClick={() => scrollTo('plans')}>Plans</button>
+            <button type="button" onClick={() => scrollTo('faq')}>FAQ</button>
           </nav>
 
-          {/* Right Action CTAs - Single Clean Sign In button */}
-          <div className="sq-right-actions">
+          <div className="jw-nav-actions">
             {user ? (
-              <button 
-                type="button" 
-                className="sq-btn-get-started"
-                onClick={() => navigate(getDashboardPath())}
-              >
-                DASHBOARD
-              </button>
+              <button type="button" className="jw-link-btn" onClick={() => navigate(getDashboardPath())}>Dashboard</button>
             ) : (
-              <button 
-                type="button" 
-                className="sq-btn-get-started"
-                onClick={() => navigate('/login')}
-              >
-                SIGN IN
-              </button>
+              <button type="button" className="jw-link-btn" onClick={() => navigate('/login')}>Sign in</button>
             )}
+            <button type="button" className="jw-btn jw-btn-dark jw-btn-sm" onClick={() => openDemo()}>Book a demo</button>
+            <button
+              type="button"
+              className="jw-menu-toggle"
+              onClick={() => setMenuOpen(o => !o)}
+              aria-label={menuOpen ? 'Close menu' : 'Open menu'}
+              aria-expanded={menuOpen}
+            >
+              {menuOpen ? <X size={20} /> : <Menu size={20} />}
+            </button>
           </div>
-
         </div>
+
+        {menuOpen && (
+          <div className="jw-mobile-menu">
+            <button type="button" onClick={() => scrollTo('product')}>Product</button>
+            <button type="button" onClick={() => { setAudience('business'); scrollTo('solutions'); }}>For business</button>
+            <button type="button" onClick={() => { setAudience('individual'); scrollTo('solutions'); }}>For individuals</button>
+            <button type="button" onClick={() => scrollTo('stella')}>Stella AI</button>
+            <button type="button" onClick={() => scrollTo('plans')}>Plans</button>
+            <button type="button" onClick={() => scrollTo('faq')}>FAQ</button>
+            <a href="/jmk-hrms.apk" download>Download Android app</a>
+            <div className="jw-mobile-menu-ctas">
+              <button type="button" className="jw-btn jw-btn-outline" onClick={() => navigate(user ? getDashboardPath() : '/login')}>
+                {user ? 'Dashboard' : 'Sign in'}
+              </button>
+              <button type="button" className="jw-btn jw-btn-dark" onClick={() => openDemo()}>Book a demo</button>
+            </div>
+          </div>
+        )}
       </header>
 
-      {/* ─────────────────────────────────────────────────────────────
-          STICKY FLOATING SUB-NAV PILL BAR (Matches Screenshot 2, 3, 4, 5)
-          Appears pinned when scrolling past the hero
-          ───────────────────────────────────────────────────────────── */}
-      <div className={`sq-sticky-subnav ${isScrolled ? 'is-visible' : ''}`}>
-        <div className="sq-subnav-container">
-          
-          {/* Left Pill: Brand Name */}
-          <div className="sq-subnav-left-pill" onClick={() => scrollTo('hero')}>
-            <Building2 size={16} />
-            <span>JMK WORKFORCE</span>
-          </div>
+      {/* ── Hero ───────────────────────────────────────────────────────── */}
+      <section id="top" className="jw-hero" style={{ backgroundImage: `url(${heroBg})` }}>
+        <div className="jw-hero-shade" />
+        <div className="jw-container jw-hero-inner">
+          <div className="jw-hero-copy">
+            <div className="jw-audience-switch" role="tablist" aria-label="Choose who it is for">
+              <button
+                type="button" role="tab" aria-selected={audience === 'business'}
+                className={audience === 'business' ? 'is-active' : ''}
+                onClick={() => setAudience('business')}
+              >
+                <Building2 size={15} /> For businesses
+              </button>
+              <button
+                type="button" role="tab" aria-selected={audience === 'individual'}
+                className={audience === 'individual' ? 'is-active' : ''}
+                onClick={() => setAudience('individual')}
+              >
+                <Home size={15} /> For individuals & homes
+              </button>
+            </div>
 
-          {/* Center Pill: Navigation Tabs */}
-          <div className="sq-subnav-center-pill">
-            <button 
-              type="button" 
-              className={`sq-subnav-tab ${activeSubNav === 'templates' ? 'is-active' : ''}`}
-              onClick={() => scrollTo('templates')}
-            >
-              Templates
-            </button>
-            <button 
-              type="button" 
-              className={`sq-subnav-tab ${activeSubNav === 'features' ? 'is-active' : ''}`}
-              onClick={() => scrollTo('features')}
-            >
-              Features
-            </button>
-            <button 
-              type="button" 
-              className={`sq-subnav-tab ${activeSubNav === 'marketing' ? 'is-active' : ''}`}
-              onClick={() => scrollTo('marketing')}
-            >
-              Payroll
-            </button>
-            <button 
-              type="button" 
-              className={`sq-subnav-tab ${activeSubNav === 'roi' ? 'is-active' : ''}`}
-              onClick={() => scrollTo('roi')}
-            >
-              Savings
-            </button>
-            <button 
-              type="button" 
-              className={`sq-subnav-tab ${activeSubNav === 'faq' ? 'is-active' : ''}`}
-              onClick={() => scrollTo('faq')}
-            >
-              FAQ
-            </button>
-          </div>
+            <p className="jw-eyebrow jw-eyebrow-light">{hero.eyebrow}</p>
+            <h1 className="jw-hero-title" key={hero.title}>{hero.title}</h1>
+            <p className="jw-hero-sub">{hero.sub}</p>
 
-          {/* Right Pill: Sign In */}
-          <button 
-            type="button" 
-            className="sq-subnav-right-pill"
-            onClick={() => navigate('/login')}
-          >
-            SIGN IN
-          </button>
+            <div className="jw-hero-ctas">
+              <button type="button" className="jw-btn jw-btn-light jw-btn-lg" onClick={heroPrimary}>
+                {hero.primary} <ArrowRight size={17} />
+              </button>
+              <button type="button" className="jw-btn jw-btn-ghost jw-btn-lg" onClick={heroSecondary}>
+                {hero.secondary}
+              </button>
+            </div>
 
-        </div>
-      </div>
-
-      {/* ─────────────────────────────────────────────────────────────
-          2. HERO SECTION (Matches Screenshot 1)
-          Full-Bleed Person on Suede Couch Background
-          Centered Editorial Headline + GET STARTED Button + Sub-nav Pill
-          ───────────────────────────────────────────────────────────── */}
-      <section id="hero" className="sq-hero-screen" style={{ backgroundImage: `url(${squarespaceHeroBg})` }}>
-        <div className="sq-hero-dark-overlay"></div>
-
-        <div className="sq-hero-center-content">
-          
-          {/* Serif Eyebrow */}
-          <p className="sq-hero-eyebrow-serif">Intelligent Workforce OS</p>
-
-          {/* Giant Clean Headline */}
-          <h1 className="sq-hero-giant-title">
-            Run workforce operations that impress
-          </h1>
-
-          {/* White Rectangular Pill Button */}
-          <button 
-            type="button" 
-            className="sq-hero-cta-btn"
-            onClick={() => navigate('/login')}
-          >
-            GET STARTED
-          </button>
-
-          {/* Floating Dark Pill Sub-nav directly below CTA */}
-          <div className="sq-hero-floating-pill">
-            <button type="button" onClick={() => scrollTo('templates')}>Templates</button>
-            <button type="button" onClick={() => scrollTo('features')}>Features</button>
-            <button type="button" onClick={() => scrollTo('marketing')}>Payroll</button>
-            <button type="button" onClick={() => scrollTo('roi')}>Savings</button>
-            <button type="button" onClick={() => scrollTo('selling')}>Mobile App</button>
-          </div>
-
-          {/* Subtle Live Clock & Telemetry Bar below Pill */}
-          <div className="sq-hero-telemetry-badge">
-            <span className="sq-live-pulse-dot"></span>
-            <span>{currentDate} • {currentTime || '09:30:00 AM IST'}</span>
-            <span className="sq-telemetry-sep">•</span>
-            <button 
-              type="button" 
-              className="sq-sim-mini-btn"
-              onClick={handleSimulatePunch}
-            >
-              {punchState.clockedIn ? `✓ Clocked In (${punchState.timestamp})` : 'Simulate Office Punch'}
-            </button>
-          </div>
-
-        </div>
-      </section>
-
-      {/* ─────────────────────────────────────────────────────────────
-          3. SECTION 1: TEMPLATES / AUTOMATED SLIDER (Matches Screenshot 2)
-          Background: Pure White (#ffffff)
-          Horizontal Carousel with Play/Pause, (< >) Arrows & Indicators
-          ───────────────────────────────────────────────────────────── */}
-      <section id="templates" className="sq-templates-section">
-        <div className="sq-section-container">
-          
-          {/* Top Bar of Section */}
-          <div className="sq-templates-header">
-            <h2 className="sq-templates-title">
-              Start with an enterprise-ready HRMS template
-            </h2>
-
-            <button 
-              type="button" 
-              className="sq-btn-ai-builder"
-              onClick={() => navigate('/login')}
-            >
-              <Sparkles size={16} />
-              <span>DEPLOY WORKSPACE WITH 1-CLICK</span>
-            </button>
-          </div>
-
-          {/* Horizontal Sliding Carousel */}
-          <div className="sq-carousel-viewport">
-            <div 
-              className="sq-carousel-track"
-              style={{ transform: `translateX(-${currentSlide * 380}px)` }}
-            >
-              {carouselSlides.map((slide, idx) => (
-                <div 
-                  key={slide.id} 
-                  className={`sq-carousel-card ${currentSlide === idx ? 'is-selected' : ''}`}
-                  onClick={() => setCurrentSlide(idx)}
-                >
-                  <div className="sq-slide-visual" style={{ background: slide.bg }}>
-                    {/* Visual UI inside card */}
-                    <div className="sq-slide-card-header">
-                      <span className="sq-slide-badge" style={{ color: slide.accentColor }}>
-                        {slide.badgeText}
-                      </span>
-                      <span className="sq-slide-icon">
-                        {slide.icon}
-                      </span>
-                    </div>
-
-                    <div className="sq-slide-center-display">
-                      <h4 className="sq-slide-display-title">{slide.title}</h4>
-                      <p className="sq-slide-display-stats">{slide.stats}</p>
-                    </div>
-
-                    <div className="sq-slide-pill-tag">
-                      <span>{slide.tag}</span>
-                      <ArrowRight size={13} />
-                    </div>
-                  </div>
-
-                  <div className="sq-slide-meta">
-                    <span className="sq-slide-tag-label">{slide.tag}</span>
-                    <h3 className="sq-slide-title">{slide.title}</h3>
-                    <p className="sq-slide-desc">{slide.desc}</p>
-                  </div>
-                </div>
+            <ul className="jw-proof">
+              {hero.proof.map(p => (
+                <li key={p}><CheckCircle2 size={15} /> {p}</li>
               ))}
-            </div>
+            </ul>
           </div>
 
-          {/* Carousel Controls (Play/Pause, Prev/Next Arrows & Indicators) */}
-          <div className="sq-carousel-controls">
-            <div className="sq-carousel-left-controls">
-              
-              {/* Play/Pause Button */}
-              <button 
-                type="button" 
-                className="sq-btn-ctrl-circle"
-                onClick={() => setIsPlaying(!isPlaying)}
-                aria-label={isPlaying ? 'Pause slideshow' : 'Play slideshow'}
-              >
-                {isPlaying ? <Pause size={14} /> : <Play size={14} />}
-              </button>
-
-              {/* Prev Arrow */}
-              <button 
-                type="button" 
-                className="sq-btn-ctrl-circle"
-                onClick={() => setCurrentSlide(prev => (prev === 0 ? carouselSlides.length - 1 : prev - 1))}
-                aria-label="Previous slide"
-              >
-                <ChevronLeft size={16} />
-              </button>
-
-              {/* Next Arrow */}
-              <button 
-                type="button" 
-                className="sq-btn-ctrl-circle"
-                onClick={() => setCurrentSlide(prev => (prev + 1) % carouselSlides.length)}
-                aria-label="Next slide"
-              >
-                <ChevronRight size={16} />
-              </button>
-
-              {/* Progress Pagination Indicators */}
-              <div className="sq-carousel-dots">
-                {carouselSlides.map((_, idx) => (
-                  <button 
-                    key={idx}
-                    type="button"
-                    className={`sq-carousel-dot ${currentSlide === idx ? 'is-active' : ''}`}
-                    onClick={() => setCurrentSlide(idx)}
-                    aria-label={`Slide ${idx + 1}`}
-                  />
-                ))}
+          {/* Product preview: Stella briefing */}
+          <div className="jw-hero-preview" aria-hidden="true">
+            <div className="jw-preview-card">
+              <div className="jw-preview-head">
+                <span className="jw-preview-avatar"><Sparkles size={15} /></span>
+                <div>
+                  <strong>Good morning, Priya</strong>
+                  <span>Stella ranked your day · 3 items</span>
+                </div>
+                <span className="jw-preview-saved">~25 min saved</span>
+              </div>
+              <ul className="jw-preview-list">
+                <li>
+                  <span className="jw-dot jw-dot-red" />
+                  <div>
+                    <strong>4 leave requests waiting</strong>
+                    <span>3 are low risk</span>
+                  </div>
+                  <span className="jw-preview-action">Approve 3</span>
+                </li>
+                <li>
+                  <span className="jw-dot jw-dot-red" />
+                  <div>
+                    <strong>6 not punched in yet</strong>
+                    <span>None on approved leave</span>
+                  </div>
+                  <span className="jw-preview-action">Remind</span>
+                </li>
+                <li>
+                  <span className="jw-dot jw-dot-green" />
+                  <div>
+                    <strong>2 birthdays this week</strong>
+                    <span>Meera, Arjun</span>
+                  </div>
+                  <span className="jw-preview-action jw-preview-action-soft">Post wishes</span>
+                </li>
+              </ul>
+            </div>
+            <div className="jw-preview-float">
+              <span className="jw-preview-float-icon"><Check size={14} /></span>
+              <div>
+                <strong>Attendance verified</strong>
+                <span><MapPin size={11} /> Office HQ · 09:02 AM</span>
               </div>
             </div>
-
-            <button 
-              type="button" 
-              className="sq-btn-view-all"
-              onClick={() => scrollTo('features')}
-            >
-              <span>VIEW ALL</span>
-              <ArrowRight size={14} />
-            </button>
           </div>
-
         </div>
       </section>
 
-      {/* ─────────────────────────────────────────────────────────────
-          4. SECTION 2: FEATURES GRID (Matches Screenshot 3)
-          Background: Warm Dark Espresso (#271b12 / #34281D)
-          2-Column Asymmetric Cards with Floating Directory UI
-          ───────────────────────────────────────────────────────────── */}
-      <section id="features" className="sq-espresso-section">
-        <div className="sq-section-container">
-          
-          {/* Section Header Split */}
-          <div className="sq-espresso-header">
-            <h2 className="sq-espresso-title">
-              Manage your workforce with a custom portal
-            </h2>
-
-            <div className="sq-espresso-header-right">
-              <p className="sq-espresso-sub">
-                Automate daily attendance, shift rosters, and employee records in a seamless, hardware-free cloud workspace.
-              </p>
-            </div>
+      {/* ── B2B + B2C ──────────────────────────────────────────────────── */}
+      <section id="solutions" className="jw-section jw-section-cream">
+        <div className="jw-container">
+          <div className="jw-section-head">
+            <p className="jw-eyebrow">One platform, two ways to use it</p>
+            <h2 className="jw-h2">Built for the business you run, and the home you run</h2>
           </div>
 
-          {/* 2-Column Cards Grid */}
-          <div className="sq-features-grid">
-            
-            {/* Left Tall Card: Directory & Roster (Copper Gradient with Floating White UI) */}
-            <div className="sq-feature-card sq-copper-card">
-              <div className="sq-feature-card-text">
-                <h3 className="sq-card-headline">Customizable for every shift and team</h3>
-                <p className="sq-card-paragraph">
-                  Configure multi-branch perimeters, rotating rosters, and department policies. Once created, deploy instantly across all branches.
-                </p>
-              </div>
-
-              {/* Floating White UI Directory Mockup (Interactive Checkboxes!) */}
-              <div className="sq-floating-white-card">
-                <div className="sq-fcard-header">
-                  <span className="sq-fcard-title">Workforce Directory</span>
-                  <div className="sq-fcard-icons">
-                    <Settings size={18} />
-                    <Plus size={18} />
-                  </div>
-                </div>
-
-                <div className="sq-fcard-list">
-                  <div 
-                    className="sq-fcard-row"
-                    onClick={() => setCheckedTeams(p => ({ ...p, ops: !p.ops }))}
-                    style={{ cursor: 'pointer' }}
-                  >
-                    <div className={`sq-fcard-checkbox ${checkedTeams.ops ? 'checked' : ''}`}>
-                      {checkedTeams.ops && <Check size={12} color="#fff" />}
+          <div className="jw-audience-grid">
+            {AUDIENCES.map(a => {
+              const Icon = a.icon;
+              const active = audience === a.key;
+              return (
+                <article
+                  key={a.key}
+                  className={`jw-audience-card jw-audience-${a.key} ${active ? 'is-active' : ''}`}
+                >
+                  {a.key === 'business' ? (
+                    <div className="jw-audience-photo" style={{ backgroundImage: `url(${officeCheckin})` }} />
+                  ) : (
+                    <div className="jw-audience-photo jw-audience-illustration">
+                      <div className="jw-mini-roster">
+                        {[
+                          { n: 'Sunita', r: 'Housekeeping', s: 'Present · 8:05 AM', ok: true },
+                          { n: 'Ravi', r: 'Driver', s: 'Present · 9:10 AM', ok: true },
+                          { n: 'Lakshmi', r: 'Cook', s: 'Weekly off', ok: false }
+                        ].map(p => (
+                          <div key={p.n} className="jw-mini-row">
+                            <span className="jw-mini-avatar">{p.n[0]}</span>
+                            <div><strong>{p.n}</strong><span>{p.r}</span></div>
+                            <em className={p.ok ? 'is-ok' : ''}>{p.s}</em>
+                          </div>
+                        ))}
+                        <div className="jw-mini-total">
+                          <span>December salary due</span>
+                          <strong>₹42,500</strong>
+                        </div>
+                      </div>
                     </div>
-                    <div className="sq-fcard-thumb sq-thumb-ops"></div>
-                    <div className="sq-fcard-info">
-                      <strong>Operations & Fleet</strong>
-                      <span>Active • 42 Staff (Shift: Morning A)</span>
-                    </div>
-                    <span className="sq-fcard-dots">• • •</span>
+                  )}
+                  <div className="jw-audience-body">
+                    <span className="jw-tag"><Icon size={14} /> {a.tag}</span>
+                    <h3>{a.title}</h3>
+                    <p>{a.desc}</p>
+                    <ul className="jw-checklist">
+                      {a.points.map(p => <li key={p}><Check size={15} /> {p}</li>)}
+                    </ul>
+                    <button
+                      type="button"
+                      className="jw-btn jw-btn-dark"
+                      onClick={() => (a.key === 'business' ? openDemo('business') : startFree())}
+                    >
+                      {a.cta} <ArrowRight size={16} />
+                    </button>
                   </div>
-
-                  <div 
-                    className="sq-fcard-row"
-                    onClick={() => setCheckedTeams(p => ({ ...p, eng: !p.eng }))}
-                    style={{ cursor: 'pointer' }}
-                  >
-                    <div className={`sq-fcard-checkbox ${checkedTeams.eng ? 'checked' : ''}`}>
-                      {checkedTeams.eng && <Check size={12} color="#fff" />}
-                    </div>
-                    <div className="sq-fcard-thumb sq-thumb-eng"></div>
-                    <div className="sq-fcard-info">
-                      <strong>Engineering & Product</strong>
-                      <span>Active • 68 Staff (Shift: General 9-6)</span>
-                    </div>
-                    <span className="sq-fcard-dots">• • •</span>
-                  </div>
-
-                  <div 
-                    className="sq-fcard-row"
-                    onClick={() => setCheckedTeams(p => ({ ...p, hr: !p.hr }))}
-                    style={{ cursor: 'pointer' }}
-                  >
-                    <div className={`sq-fcard-checkbox ${checkedTeams.hr ? 'checked' : ''}`}>
-                      {checkedTeams.hr && <Check size={12} color="#fff" />}
-                    </div>
-                    <div className="sq-fcard-thumb sq-thumb-hr"></div>
-                    <div className="sq-fcard-info">
-                      <strong>HR, Finance & Legal</strong>
-                      <span>Active • 14 Staff (Shift: Flexible)</span>
-                    </div>
-                    <span className="sq-fcard-dots">• • •</span>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            {/* Right Stacked Column (Two Cards) */}
-            <div className="sq-right-stacked-col">
-              
-              {/* Card 1: Contactless Standee QR */}
-              <div className="sq-feature-card sq-dark-card">
-                <div className="sq-feature-card-text">
-                  <h3 className="sq-card-headline">Hardware-free contactless QR standee</h3>
-                  <p className="sq-card-paragraph">
-                    Print lobby standees and let employees check in using their phone camera with sub-10m GPS geofencing.
-                  </p>
-                </div>
-
-                {/* Standee UI Box with Dynamic Pulsing Radar */}
-                <div className="sq-standee-mini-box">
-                  <div className="sq-standee-radar-circle">
-                    <QrCode size={34} color="#ffffff" />
-                  </div>
-                  <div className="sq-standee-box-text">
-                    <span className="sq-tag-green">✓ GPS Geofence: 50m Active (0 Buddy-Punches)</span>
-                    <strong style={{ color: '#fff', fontSize: '13px' }}>Station BLR-HQ • Central Entrance Standee</strong>
-                    <span style={{ fontSize: '11px', color: 'rgba(255,255,255,0.6)', marginTop: '2px', display: 'block' }}>
-                      Rotating dynamic QR token (Refreshes every 15s)
-                    </span>
-                  </div>
-                </div>
-              </div>
-
-              {/* Card 2: Automated Muster Roll & Overtime */}
-              <div className="sq-feature-card sq-dark-card">
-                <div className="sq-feature-card-text">
-                  <h3 className="sq-card-headline">Automated muster rolls & overtime sync</h3>
-                  <p className="sq-card-paragraph">
-                    Punches automatically reconcile against active shift schedules to mark on-time, half-day, or overtime hours.
-                  </p>
-                </div>
-
-                {/* Overtime & Roster UI Pill */}
-                <div className="sq-roster-pill-preview">
-                  <div className="sq-rpill-item">
-                    <span className="sq-rpill-num">1,248</span>
-                    <span className="sq-rpill-lbl">Present Today</span>
-                  </div>
-                  <div className="sq-rpill-divider"></div>
-                  <div className="sq-rpill-item">
-                    <span className="sq-rpill-num" style={{ color: '#10b981' }}>98.4%</span>
-                    <span className="sq-rpill-lbl">On-Time Rate</span>
-                  </div>
-                  <div className="sq-rpill-divider"></div>
-                  <div className="sq-rpill-item">
-                    <span className="sq-rpill-num" style={{ color: '#f59e0b' }}>18</span>
-                    <span className="sq-rpill-lbl">On Leave</span>
-                  </div>
-                </div>
-              </div>
-
-            </div>
-
+                </article>
+              );
+            })}
           </div>
-
         </div>
       </section>
 
-      {/* ─────────────────────────────────────────────────────────────
-          5. SECTION 3: MARKETING / PAYROLL & COMPLIANCE (Matches Screenshot 4)
-          Background: Warm Dark Espresso (#271b12)
-          2-Column Cards with Floating Interactive Payslip
-          ───────────────────────────────────────────────────────────── */}
-      <section id="marketing" className="sq-espresso-section sq-payroll-section">
-        <div className="sq-section-container">
-          
-          {/* Section Header Split */}
-          <div className="sq-espresso-header">
-            <h2 className="sq-espresso-title">
-              Tools to streamline payroll and compliance
-            </h2>
-
-            <div className="sq-espresso-header-right">
-              <p className="sq-espresso-sub">
-                Automate statutory deductions, generate batch payslips, and disburse salaries accurately every single month.
-              </p>
+      {/* ── Modules ───────────────────────────────────────────────────── */}
+      <section id="product" className="jw-section">
+        <div className="jw-container">
+          <div className="jw-section-head jw-section-head-split">
+            <div>
+              <p className="jw-eyebrow">Everything in one place</p>
+              <h2 className="jw-h2">Nine modules. One login. Zero spreadsheets.</h2>
             </div>
-          </div>
-
-          {/* 2-Column Cards */}
-          <div className="sq-marketing-grid">
-            
-            {/* Left Card: Statutory Tax Computation */}
-            <div className="sq-feature-card sq-dark-card sq-card-with-payslip">
-              <div className="sq-feature-card-text">
-                <h3 className="sq-card-headline">Statutory Indian tax computation</h3>
-                <p className="sq-card-paragraph">
-                  Pre-configured EPF (12%), ESIC, State Professional Tax (PT), and TDS deductions linked directly to live attendance.
-                </p>
-              </div>
-
-              {/* Payslip Voucher Preview (Matching Screenshot 4) */}
-              <div className="sq-payslip-mock-card">
-                <div className="sq-payslip-top-label">JMK HRMS • OFFICIAL PAYSLIP DISBURSEMENT</div>
-                <div className="sq-payslip-giant-title">MONTHLY SALARY RUN</div>
-                
-                <div className="sq-payslip-rows">
-                  <div className="sq-prow">
-                    <span>Gross CTC Earnings (Basic + HRA + Special)</span>
-                    <strong>₹82,000</strong>
-                  </div>
-                  <div className="sq-prow sq-deduct">
-                    <span>Employee PF (EPF 12% statutory)</span>
-                    <strong>−₹1,800</strong>
-                  </div>
-                  <div className="sq-prow sq-deduct">
-                    <span>Professional Tax (State PT)</span>
-                    <strong>−₹200</strong>
-                  </div>
-                  <div className="sq-prow sq-deduct">
-                    <span>TDS Deductions (Form 16 Slabs)</span>
-                    <strong>−₹4,120</strong>
-                  </div>
-                </div>
-
-                <div className="sq-payslip-net-bar">
-                  <span>Net Disbursable Salary</span>
-                  <strong>₹75,880.00</strong>
-                </div>
-              </div>
-            </div>
-
-            {/* Right Card: Instant Payslip Dispatch & Tools */}
-            <div className="sq-feature-card sq-copper-card">
-              <div className="sq-feature-card-text">
-                <h3 className="sq-card-headline">Instant payslip dispatch & reports</h3>
-                <p className="sq-card-paragraph">
-                  Employees download PDF payslips directly in the mobile app, with comprehensive Form 16 and bank transfer sheets for finance.
-                </p>
-              </div>
-
-              {/* Interactive Statutory Toolbar (Screenshot 4 Right) */}
-              <div className="sq-tools-floating-cluster">
-                <div className="sq-floating-toolbar">
-                  <button 
-                    type="button" 
-                    className={`sq-tool-icon ${selectedTaxPill === 'EPF' ? 'is-active' : ''}`}
-                    onClick={() => setSelectedTaxPill('EPF')}
-                  >
-                    EPF 12%
-                  </button>
-                  <button 
-                    type="button" 
-                    className={`sq-tool-icon ${selectedTaxPill === 'ESI' ? 'is-active' : ''}`}
-                    onClick={() => setSelectedTaxPill('ESI')}
-                  >
-                    ESIC 0.75%
-                  </button>
-                  <button 
-                    type="button" 
-                    className={`sq-tool-icon ${selectedTaxPill === 'TDS' ? 'is-active' : ''}`}
-                    onClick={() => setSelectedTaxPill('TDS')}
-                  >
-                    TDS Auto
-                  </button>
-                  <button 
-                    type="button" 
-                    className={`sq-tool-icon ${selectedTaxPill === 'PT' ? 'is-active' : ''}`}
-                    onClick={() => setSelectedTaxPill('PT')}
-                  >
-                    PT Slabs
-                  </button>
-                </div>
-
-                <div className="sq-floating-schedule-card">
-                  <div className="sq-sched-thumb"></div>
-                  <div className="sq-sched-text">
-                    <strong>Auto-Disbursed at 10:00 AM on 1st of Month</strong>
-                    <span>NEFT / RTGS Bank Transfer Sheet Generated Automatically</span>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-          </div>
-
-        </div>
-      </section>
-
-      {/* ─────────────────────────────────────────────────────────────
-          6. SECTION 4: INTERACTIVE SAVINGS / ROI CALCULATOR
-          Seamlessly integrated in Warm Dark Espresso theme
-          ───────────────────────────────────────────────────────────── */}
-      <section id="roi" className="sq-espresso-section sq-roi-section">
-        <div className="sq-section-container">
-          
-          <div className="sq-espresso-header">
-            <h2 className="sq-espresso-title">
-              Calculate your organization's operational savings
-            </h2>
-
-            <div className="sq-espresso-header-right">
-              <p className="sq-espresso-sub">
-                Slide your active employee headcount to see the monthly administrative hours saved and operational expenses eliminated.
-              </p>
-            </div>
-          </div>
-
-          <div className="sq-roi-calculator-box">
-            
-            {/* Slider */}
-            <div className="sq-roi-slider-row">
-              <div className="sq-roi-slider-meta">
-                <span className="sq-roi-slider-label">Organization Team Size</span>
-                <span className="sq-roi-slider-badge">{employeeCount} Employees</span>
-              </div>
-
-              <input 
-                type="range"
-                min="15"
-                max="1000"
-                step="5"
-                value={employeeCount}
-                onChange={(e) => setEmployeeCount(Number(e.target.value))}
-                className="sq-espresso-range"
-              />
-
-              <div className="sq-roi-steps">
-                <span>15 Staff</span>
-                <span>250</span>
-                <span>500</span>
-                <span>750</span>
-                <span>1,000+ Enterprise</span>
-              </div>
-            </div>
-
-            {/* Calculated Output Panels */}
-            <div className="sq-roi-panels-grid">
-              <div className="sq-roi-panel">
-                <div className="sq-roi-num">{Math.round(employeeCount * 0.45)} hrs</div>
-                <div className="sq-roi-lbl">Monthly HR Admin Hours Saved</div>
-                <div className="sq-roi-hint">Zero manual muster roll data entry</div>
-              </div>
-
-              <div className="sq-roi-panel">
-                <div className="sq-roi-num">&lt; 15 mins</div>
-                <div className="sq-roi-lbl">Payroll Processing Turnaround</div>
-                <div className="sq-roi-hint">Down from industry average of 4 days</div>
-              </div>
-
-              <div className="sq-roi-panel sq-roi-highlight">
-                <div className="sq-roi-num" style={{ color: '#34d399' }}>
-                  ₹{(employeeCount * 320 * 12).toLocaleString('en-IN')}
-                </div>
-                <div className="sq-roi-lbl">Estimated Annual Savings</div>
-                <div className="sq-roi-hint">Zero hardware AMC + error prevention</div>
-              </div>
-
-              <div className="sq-roi-panel">
-                <div className="sq-roi-num">99.8%</div>
-                <div className="sq-roi-lbl">Dispute Resolution Rate</div>
-                <div className="sq-roi-hint">Cryptographic GPS & timestamp proof</div>
-              </div>
-            </div>
-
-          </div>
-
-        </div>
-      </section>
-
-      {/* ─────────────────────────────────────────────────────────────
-          7. SECTION 5: DARK PITCH BLACK SHOWCASE (Matches Screenshot 5)
-          Background: Pitch Black (#000000)
-          Floating Pill Badges around Giant Headline + Download Button
-          ───────────────────────────────────────────────────────────── */}
-      <section id="selling" className="sq-black-showcase-section">
-        <div className="sq-section-container sq-center-align">
-          
-          {/* Spinning / Pulsing Dot Icon */}
-          <div className="sq-black-sparkle-dot">
-            <span className="sq-dot-core"></span>
-            <span className="sq-dot-halo"></span>
-          </div>
-
-          {/* Giant Title */}
-          <h2 className="sq-black-title">
-            Empower your entire workforce with the JMK HRMS Mobile App
-          </h2>
-
-          {/* Download APK and Phone Scan Action Row */}
-          <div className="sq-black-cta-row">
-            <a 
-              href="/jmk-hrms.apk" 
-              download="jmk-hrms.apk"
-              className="sq-btn-outline-white-large"
-            >
-              <Download size={18} />
-              <span>DOWNLOAD ANDROID APK</span>
-            </a>
-
-            <button 
-              type="button" 
-              className="sq-btn-scan-phone"
-              onClick={() => setShowQrModal(true)}
-            >
-              <QrCode size={18} />
-              <span>SCAN ON PHONE</span>
-            </button>
-          </div>
-
-          {/* Floating Pill Badges with Gentle Ambient Physics (Matches Screenshot 5) */}
-          <div className="sq-floating-badge sq-pos-top-left sq-animate-float-1">
-            <span>365-Day Persistent Login</span>
-          </div>
-
-          <div className="sq-floating-badge sq-pos-top-right sq-animate-float-2">
-            <span>Offline Punch Caching</span>
-          </div>
-
-          <div className="sq-floating-badge sq-pos-mid-left sq-animate-float-3">
-            <span>Sub-10m GPS Geofence</span>
-          </div>
-
-          <div className="sq-floating-badge sq-pos-mid-right sq-animate-float-1">
-            <span>Camera QR Permission</span>
-          </div>
-
-          <div className="sq-floating-badge sq-pos-bottom-center sq-animate-float-2">
-            <span>1-Tap Leave Approvals</span>
-          </div>
-
-          {/* Play/Pause control in bottom right */}
-          <button 
-            type="button" 
-            className="sq-corner-pause-btn"
-            onClick={() => setIsPlaying(!isPlaying)}
-            aria-label="Pause background animation"
-          >
-            {isPlaying ? <Pause size={14} /> : <Play size={14} />}
-          </button>
-
-        </div>
-      </section>
-
-      {/* ─────────────────────────────────────────────────────────────
-          8. FREQUENTLY ASKED QUESTIONS (Squarespace Clean Accordion)
-          ───────────────────────────────────────────────────────────── */}
-      <section id="faq" className="sq-faq-section">
-        <div className="sq-section-container sq-faq-inner">
-          
-          <div className="sq-faq-header">
-            <span className="sq-faq-eyebrow">COMMON INQUIRIES</span>
-            <h2 className="sq-faq-title">Frequently Asked Questions</h2>
-            <p className="sq-faq-sub">
-              Everything you need to know about setting up QR attendance, running payroll, and downloading the mobile app.
+            <p className="jw-lead">
+              Each module talks to the others: attendance feeds payroll, leave feeds attendance, and Stella watches all of it for you.
             </p>
           </div>
 
-          <div className="sq-accordion">
-            {faqList.map((item, index) => {
-              const isOpen = openFaq === index;
+          <div className="jw-module-grid">
+            {MODULES.map(m => {
+              const Icon = m.icon;
               return (
-                <div key={index} className={`sq-accordion-item ${isOpen ? 'is-open' : ''}`}>
-                  <button 
-                    type="button" 
-                    className="sq-accordion-trigger"
-                    onClick={() => setOpenFaq(isOpen ? -1 : index)}
-                    aria-expanded={isOpen}
-                  >
-                    <span className="sq-accordion-question">{item.q}</span>
-                    <span className="sq-accordion-icon">
-                      {isOpen ? '−' : '+'}
-                    </span>
+                <article key={m.title} className="jw-module-card">
+                  <span className="jw-module-icon"><Icon size={20} /></span>
+                  <h3>{m.title}</h3>
+                  <p>{m.desc}</p>
+                  <ul>
+                    {m.points.map(p => <li key={p}><Check size={13} /> {p}</li>)}
+                  </ul>
+                </article>
+              );
+            })}
+          </div>
+        </div>
+      </section>
+
+      {/* ── Stella AI ─────────────────────────────────────────────────── */}
+      <section id="stella" className="jw-section jw-section-dark">
+        <div className="jw-container jw-stella">
+          <div className="jw-stella-copy">
+            <p className="jw-eyebrow jw-eyebrow-copper"><Sparkles size={14} /> Stella AI</p>
+            <h2 className="jw-h2 jw-h2-light">An assistant that does the work, not just answers questions</h2>
+            <p className="jw-lead jw-lead-light">
+              Stella reads your attendance, leave, payroll and people data every morning, ranks what needs you, and gives you one-click actions. Less clicking around, more time for your people.
+            </p>
+            <div className="jw-stella-features">
+              {[
+                { icon: ListChecks, t: 'Daily briefing', d: 'One ranked list of everything waiting on you.' },
+                { icon: Zap, t: 'One-click actions', d: 'Approve low-risk leave and send reminders in bulk.' },
+                { icon: Bell, t: 'Early warnings', d: 'Absence streaks, burnout risk and missing documents.' },
+                { icon: Lock, t: 'Safe by design', d: 'Role-checked, confirmed before big changes, fully logged.' }
+              ].map(f => {
+                const Icon = f.icon;
+                return (
+                  <div key={f.t} className="jw-stella-feature">
+                    <span><Icon size={17} /></span>
+                    <div><strong>{f.t}</strong><p>{f.d}</p></div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="jw-chat">
+            <div className="jw-chat-head">
+              <span className="jw-chat-avatar"><Bot size={17} /></span>
+              <div>
+                <strong>Stella</strong>
+                <span>Sample conversation · tap a question</span>
+              </div>
+            </div>
+            <div className="jw-chat-body" key={stellaIdx}>
+              <div className="jw-bubble jw-bubble-user">{STELLA_DEMO[stellaIdx].prompt}</div>
+              <div className="jw-bubble jw-bubble-ai">
+                {STELLA_DEMO[stellaIdx].reply.map((line, i) => <p key={i}>{line}</p>)}
+              </div>
+            </div>
+            <div className="jw-chat-prompts">
+              {STELLA_DEMO.map((d, i) => (
+                <button
+                  key={d.prompt}
+                  type="button"
+                  className={i === stellaIdx ? 'is-active' : ''}
+                  onClick={() => setStellaIdx(i)}
+                >
+                  {d.prompt}
+                </button>
+              ))}
+            </div>
+            <div className="jw-chat-input" aria-hidden="true">
+              <span>Ask Stella anything…</span>
+              <Send size={15} />
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* ── How it works ─────────────────────────────────────────────── */}
+      <section id="how" className="jw-section">
+        <div className="jw-container">
+          <div className="jw-section-head">
+            <p className="jw-eyebrow">{audience === 'business' ? 'For businesses' : 'For individuals & homes'}</p>
+            <h2 className="jw-h2">Up and running in three steps</h2>
+          </div>
+          <ol className="jw-steps">
+            {STEPS[audience].map((s, i) => (
+              <li key={s.title} className="jw-step">
+                <span className="jw-step-num">{String(i + 1).padStart(2, '0')}</span>
+                <h3>{s.title}</h3>
+                <p>{s.desc}</p>
+              </li>
+            ))}
+          </ol>
+          <div className="jw-center">
+            <button type="button" className="jw-btn jw-btn-dark jw-btn-lg" onClick={heroPrimary}>
+              {hero.primary} <ArrowRight size={17} />
+            </button>
+          </div>
+        </div>
+      </section>
+
+      {/* ── Savings (business) ───────────────────────────────────────── */}
+      {audience === 'business' && (
+        <section id="savings" className="jw-section jw-section-cream">
+          <div className="jw-container jw-roi">
+            <div className="jw-roi-copy">
+              <p className="jw-eyebrow">Savings estimate</p>
+              <h2 className="jw-h2">What would your team get back?</h2>
+              <p className="jw-lead">
+                Move the slider to your headcount. Estimates assume about 27 minutes of manual attendance, leave and payroll admin per employee per month, and no biometric hardware or maintenance.
+              </p>
+            </div>
+            <div className="jw-roi-box">
+              <label className="jw-roi-label" htmlFor="jw-team-size">
+                <span>Employees</span>
+                <strong>{teamSize.toLocaleString('en-IN')}</strong>
+              </label>
+              <input
+                id="jw-team-size"
+                type="range" min="10" max="1000" step="10"
+                value={teamSize}
+                onChange={e => setTeamSize(Number(e.target.value))}
+                className="jw-range"
+                style={{ '--fill': `${((teamSize - 10) / 990) * 100}%` }}
+              />
+              <div className="jw-roi-results">
+                <div><strong>{hoursSaved} hrs</strong><span>HR admin saved each month</span></div>
+                <div><strong>Minutes</strong><span>to run payroll, not days</span></div>
+                <div className="is-highlight"><strong>₹{annualSavings.toLocaleString('en-IN')}</strong><span>estimated yearly savings</span></div>
+              </div>
+              <button type="button" className="jw-btn jw-btn-dark" onClick={() => openDemo('business')}>
+                Get a precise estimate on a demo <ArrowRight size={16} />
+              </button>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* ── Mobile app ───────────────────────────────────────────────── */}
+      <section id="app" className="jw-section jw-section-dark jw-app">
+        <div className="jw-container jw-app-inner">
+          <div>
+            <p className="jw-eyebrow jw-eyebrow-copper"><Smartphone size={14} /> Mobile app</p>
+            <h2 className="jw-h2 jw-h2-light">Your whole team, in their pocket</h2>
+            <p className="jw-lead jw-lead-light">
+              Punch in by scanning the office QR, apply for leave, see the holiday calendar and download payslips. People sign in once and stay signed in.
+            </p>
+            <div className="jw-app-ctas">
+              <a href="/jmk-hrms.apk" download="jmk-hrms.apk" className="jw-btn jw-btn-light">
+                <Download size={17} /> Download for Android
+              </a>
+              <Link to="/download" className="jw-btn jw-btn-ghost">iPhone web app</Link>
+            </div>
+          </div>
+          <button type="button" className="jw-app-qr" onClick={() => setQrOpen(true)} aria-label="Show download QR code larger">
+            <QRCodeSVG value={apkUrl} size={148} bgColor="#ffffff" fgColor="#0c0a09" level="M" />
+            <span><QrCode size={14} /> Scan to download</span>
+          </button>
+        </div>
+      </section>
+
+      {/* ── Plans ────────────────────────────────────────────────────── */}
+      <section id="plans" className="jw-section">
+        <div className="jw-container">
+          <div className="jw-section-head">
+            <p className="jw-eyebrow">Plans</p>
+            <h2 className="jw-h2">{audience === 'business' ? 'Pricing that grows with your headcount' : 'Simple for homes, free to start'}</h2>
+            <div className="jw-plan-switch" role="tablist" aria-label="Plan type">
+              <button type="button" role="tab" aria-selected={audience === 'business'} className={audience === 'business' ? 'is-active' : ''} onClick={() => setAudience('business')}>Business</button>
+              <button type="button" role="tab" aria-selected={audience === 'individual'} className={audience === 'individual' ? 'is-active' : ''} onClick={() => setAudience('individual')}>Individual</button>
+            </div>
+          </div>
+
+          <div className={`jw-plan-grid jw-plan-grid-${PLANS[audience].length}`}>
+            {PLANS[audience].map(plan => (
+              <article key={plan.name} className={`jw-plan ${plan.featured ? 'is-featured' : ''}`}>
+                {plan.featured && <span className="jw-plan-badge">{plan.note}</span>}
+                <h3>{plan.name}</h3>
+                <p className="jw-plan-for">{plan.for}</p>
+                <div className="jw-plan-price">{plan.price}</div>
+                {!plan.featured && <p className="jw-plan-note">{plan.note}</p>}
+                <ul className="jw-checklist">
+                  {plan.features.map(f => <li key={f}><Check size={15} /> {f}</li>)}
+                </ul>
+                <button
+                  type="button"
+                  className={`jw-btn ${plan.featured ? 'jw-btn-dark' : 'jw-btn-outline'}`}
+                  onClick={() => (plan.price === 'Free to start' ? startFree() : openDemo(audience))}
+                >
+                  {plan.price === 'Free to start' ? 'Start free' : 'Book a demo'} <ArrowRight size={16} />
+                </button>
+              </article>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      {/* ── FAQ ──────────────────────────────────────────────────────── */}
+      <section id="faq" className="jw-section jw-section-cream">
+        <div className="jw-container jw-faq">
+          <div className="jw-faq-head">
+            <p className="jw-eyebrow">Questions</p>
+            <h2 className="jw-h2">Frequently asked</h2>
+            <p className="jw-lead">
+              Still unsure? <a href="mailto:hr.jattamkommerce@gmail.com">Email us</a> or book a demo and ask us live.
+            </p>
+          </div>
+          <div className="jw-accordion">
+            {faqs.map((item, i) => {
+              const open = openFaq === i;
+              return (
+                <div key={item.q} className={`jw-acc-item ${open ? 'is-open' : ''}`}>
+                  <button type="button" onClick={() => setOpenFaq(open ? -1 : i)} aria-expanded={open}>
+                    <span>{item.q}</span>
+                    <ChevronDown size={18} />
                   </button>
-                  {isOpen && (
-                    <div className="sq-accordion-content">
-                      <p>{item.a}</p>
-                    </div>
-                  )}
+                  {open && <p>{item.a}</p>}
                 </div>
               );
             })}
           </div>
-
         </div>
       </section>
 
-      {/* ─────────────────────────────────────────────────────────────
-          9. CLEAN EDITORIAL FOOTER
-          Background: Warm Dark Espresso (#160f0b)
-          ───────────────────────────────────────────────────────────── */}
-      <footer className="sq-editorial-footer">
-        <div className="sq-section-container">
-          
-          <div className="sq-footer-columns">
-            
-            <div className="sq-fcol-brand">
-              <div className="sq-brand-link">
-                <Building2 size={20} />
-                <span className="sq-brand-name">JMK HRMS</span>
-              </div>
-              <p className="sq-fcol-bio">
-                The all-in-one operating system for contactless QR attendance, GPS geofencing, and automated Indian statutory payroll.
-              </p>
-              <div className="sq-fcol-status">
-                <span className="sq-status-green-dot"></span>
-                <span>All Systems Operational • 99.98% SLA</span>
-              </div>
-            </div>
+      {/* ── Final CTA ────────────────────────────────────────────────── */}
+      <section className="jw-final-cta">
+        <div className="jw-container jw-final-inner">
+          <h2>See it working on your own team</h2>
+          <p>A 20-minute demo, set up around how you already work. Or start free and explore on your own.</p>
+          <div className="jw-hero-ctas jw-center-row">
+            <button type="button" className="jw-btn jw-btn-light jw-btn-lg" onClick={() => openDemo()}>
+              Book a demo <ArrowRight size={17} />
+            </button>
+            <button type="button" className="jw-btn jw-btn-ghost jw-btn-lg" onClick={startFree}>
+              Start free
+            </button>
+          </div>
+        </div>
+      </section>
 
-            <div className="sq-fcol">
-              <h4>MODULES</h4>
+      {/* ── Footer ───────────────────────────────────────────────────── */}
+      <footer className="jw-footer">
+        <div className="jw-container">
+          <div className="jw-footer-grid">
+            <div className="jw-footer-brand">
+              <Link to="/" className="jw-brand jw-brand-light">
+                <span className="jw-brand-mark"><Building2 size={18} strokeWidth={2.4} /></span>
+                <span>JMK HRMS</span>
+              </Link>
+              <p>Attendance, leave, payroll and people operations for Indian businesses and households, with Stella AI built in.</p>
+              <span className="jw-status"><span className="jw-status-dot" /> All systems operational</span>
+            </div>
+            <div>
+              <h4>Product</h4>
               <ul>
-                <li><a onClick={() => scrollTo('templates')}>QR Standee Attendance</a></li>
-                <li><a onClick={() => scrollTo('features')}>GPS Geofence Perimeter</a></li>
-                <li><a onClick={() => scrollTo('marketing')}>Automated Indian Payroll</a></li>
-                <li><a onClick={() => scrollTo('selling')}>Mobile Employee Self-Service</a></li>
+                <li><button type="button" onClick={() => scrollTo('product')}>Modules</button></li>
+                <li><button type="button" onClick={() => scrollTo('stella')}>Stella AI</button></li>
+                <li><button type="button" onClick={() => scrollTo('plans')}>Plans</button></li>
+                <li><button type="button" onClick={() => scrollTo('faq')}>FAQ</button></li>
               </ul>
             </div>
-
-            <div className="sq-fcol">
-              <h4>PLATFORM</h4>
+            <div>
+              <h4>Get started</h4>
               <ul>
-                <li><a href="/jmk-hrms.apk" download>Download Android APK</a></li>
-                <li><Link to="/download">iOS Safari Web App</Link></li>
-                <li><Link to="/activate">Account Activation</Link></li>
-                <li><a onClick={() => scrollTo('faq')}>Security & Architecture</a></li>
+                <li><button type="button" onClick={() => openDemo('business')}>Book a business demo</button></li>
+                <li><button type="button" onClick={startFree}>Start free (individuals)</button></li>
+                <li><Link to="/login">Sign in</Link></li>
+                <li><Link to="/activate">Activate your account</Link></li>
               </ul>
             </div>
-
-            <div className="sq-fcol">
-              <h4>ENTERPRISE SUPPORT</h4>
+            <div>
+              <h4>App & support</h4>
               <ul>
+                <li><a href="/jmk-hrms.apk" download>Android app</a></li>
+                <li><Link to="/download">iPhone web app</Link></li>
                 <li><a href="mailto:hr.jattamkommerce@gmail.com">hr.jattamkommerce@gmail.com</a></li>
-                <li><a onClick={() => scrollTo('roi')}>Workforce ROI Calculator</a></li>
-                <li><a onClick={() => scrollTo('faq')}>FAQ & Help Center</a></li>
               </ul>
             </div>
-
           </div>
-
-          <div className="sq-footer-bottom-line">
-            <div>&copy; {new Date().getFullYear()} JMK HRMS. All rights reserved. • ISO 27001 & SOC-2 Aligned Architecture.</div>
-            <div className="sq-fbottom-links">
-              <span>Security</span>
-              <span>Privacy Policy</span>
-              <span>Terms of Service</span>
-            </div>
+          <div className="jw-footer-bottom">
+            <span>© {new Date().getFullYear()} JMK HRMS · Jatta M Kommerce</span>
+            <span className="jw-footer-secure"><ShieldCheck size={14} /> Role-based access · Encrypted in transit · Audit logged</span>
           </div>
-
         </div>
       </footer>
 
-      {/* ─────────────────────────────────────────────────────────────
-          PHONE SCAN QR MODAL (Instant Mobile Download on Phone)
-          ───────────────────────────────────────────────────────────── */}
-      {showQrModal && (
-        <div className="sq-modal-overlay" onClick={() => setShowQrModal(false)}>
-          <div className="sq-modal-card" onClick={e => e.stopPropagation()}>
-            <div className="sq-modal-header">
-              <h3>Scan with Phone Camera</h3>
-              <button type="button" className="sq-modal-close" onClick={() => setShowQrModal(false)}>✕</button>
+      {/* ── Modals ───────────────────────────────────────────────────── */}
+      <BookDemoModal open={demoOpen} onClose={() => setDemoOpen(false)} defaultSegment={demoSegment} source="website" />
+
+      {qrOpen && (
+        <div className="jw-qr-overlay" onClick={() => setQrOpen(false)} role="presentation">
+          <div className="jw-qr-card" role="dialog" aria-modal="true" aria-label="Download the app" onClick={e => e.stopPropagation()}>
+            <button type="button" className="jw-qr-close" onClick={() => setQrOpen(false)} aria-label="Close"><X size={18} /></button>
+            <h3>Scan with your phone camera</h3>
+            <p>Opens the JMK HRMS Android app download.</p>
+            <div className="jw-qr-frame">
+              <QRCodeSVG value={apkUrl} size={220} level="M" />
             </div>
-            <p className="sq-modal-sub">
-              Scan this QR code with your phone camera to download the <strong>JMK HRMS Android APK</strong> directly to your mobile device.
-            </p>
-            <div className="sq-modal-qr-frame">
-              <QrCode size={180} color="#000000" />
-            </div>
-            <div className="sq-modal-footer">
-              <a href="/jmk-hrms.apk" download="jmk-hrms.apk" className="sq-btn-modal-dl">
-                <Download size={15} /> Direct Download APK (19.4 MB)
-              </a>
-            </div>
+            <a href="/jmk-hrms.apk" download="jmk-hrms.apk" className="jw-btn jw-btn-dark">
+              <Download size={16} /> Download directly
+            </a>
+            <p className="jw-qr-hint"><Clock size={12} /> iPhone? Open this site in Safari and choose “Add to Home Screen”.</p>
           </div>
         </div>
       )}
-
     </div>
   );
 }

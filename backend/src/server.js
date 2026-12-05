@@ -4,6 +4,7 @@ require('dotenv').config();
 const app = require('./app');
 const db = require('./config/db');
 const insightScheduler = require('./services/ai/insightScheduler');
+const autopilot = require('./services/automation/autopilot');
 
 const PORT = process.env.PORT || 5001;
 
@@ -19,6 +20,7 @@ async function gracefulShutdown(signal) {
   // 1. Stop proactive scheduler if running
   try {
     insightScheduler.stopScheduler();
+    autopilot.stop();
     console.log('[Server] Proactive insight scheduler stopped.');
   } catch (schedErr) {
     console.error('[Server] Error stopping scheduler:', schedErr.message);
@@ -89,6 +91,11 @@ server = app.listen(PORT, () => {
       logStartup('Database connected successfully');
       connection.release();
 
+      // In a PM2 cluster only the first instance changes the schema and runs the schedulers;
+      // the others just serve requests. A single process (cPanel, nodemon) is always the primary.
+      const isPrimary = !process.env.NODE_APP_INSTANCE || process.env.NODE_APP_INSTANCE === '0';
+      if (!isPrimary) return;
+
       // Ensure required schema tables exist (self-healing tables)
       const { runAutoMigrations } = require('./database/autoMigrate');
       runAutoMigrations().catch(migErr => {
@@ -98,6 +105,7 @@ server = app.listen(PORT, () => {
       // Start proactive HR intelligence insight scheduler
       if (process.env.NODE_ENV !== 'test') {
         insightScheduler.startScheduler();
+        autopilot.start();
       }
     })
     .catch(err => {

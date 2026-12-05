@@ -339,6 +339,214 @@ const TOOL_REGISTRY = {
     }
   },
 
+  // ─── PRODUCTIVITY TOOLS (Daily briefing, bulk actions, sales leads) ────────
+
+  'get_daily_briefing': {
+    name: 'get_daily_briefing',
+    description: 'Summarise everything waiting on the user today, ranked by priority, with suggested actions',
+    allowedRoles: ['EMPLOYEE', 'SUPER_ADMIN', 'ORG_ADMIN', 'HR_ADMIN', 'MANAGER', 'PAYROLL_MANAGER', 'FINANCE'],
+    requiredPermission: null,
+    requiresOrgContext: true,
+    selfScoped: false,
+    requiresConfirmation: false,
+    requiresAudit: true,
+    parameters: {}
+  },
+
+  'approve_low_risk_leaves': {
+    name: 'approve_low_risk_leaves',
+    description: 'Approve all pending leave requests that are low risk (2 days or less, balance available, no team overlap)',
+    allowedRoles: ['SUPER_ADMIN', 'ORG_ADMIN', 'HR_ADMIN', 'MANAGER'],
+    requiredPermission: 'leave:approve',
+    requiresOrgContext: true,
+    selfScoped: false,
+    requiresConfirmation: true,
+    requiresAudit: true,
+    parameters: {}
+  },
+
+  'get_missing_punch': {
+    name: 'get_missing_punch',
+    description: 'List active employees who have not punched in today (excludes people on approved leave). Read only.',
+    allowedRoles: ['SUPER_ADMIN', 'ORG_ADMIN', 'HR_ADMIN', 'MANAGER'],
+    requiredPermission: null,
+    requiresOrgContext: true,
+    selfScoped: false,
+    requiresConfirmation: false,
+    requiresAudit: false,
+    parameters: {}
+  },
+
+  'remind_missing_punch': {
+    name: 'remind_missing_punch',
+    description: 'Send a punch-in reminder to every active employee who has not marked attendance today',
+    allowedRoles: ['SUPER_ADMIN', 'ORG_ADMIN', 'HR_ADMIN', 'MANAGER'],
+    requiredPermission: 'attendance:manage',
+    requiresOrgContext: true,
+    selfScoped: false,
+    requiresConfirmation: true,
+    requiresAudit: true,
+    parameters: {}
+  },
+
+  'get_demo_requests': {
+    name: 'get_demo_requests',
+    description: 'Show website demo requests (sales leads) ranked by Stella AI score',
+    allowedRoles: ['SUPER_ADMIN', 'ORG_ADMIN', 'HR_ADMIN'],
+    requiredPermission: null,
+    requiresOrgContext: false,
+    selfScoped: false,
+    requiresConfirmation: false,
+    requiresAudit: true,
+    parameters: {}
+  },
+
+  // ─── EVERYDAY QUESTIONS (read only, answered without the AI provider) ───────
+
+  'get_my_today_status': {
+    name: 'get_my_today_status',
+    description: 'Whether I have punched in or out today, with times. Read only.',
+    allowedRoles: ['EMPLOYEE', 'SUPER_ADMIN', 'ORG_ADMIN', 'HR_ADMIN', 'MANAGER', 'PAYROLL_MANAGER', 'FINANCE'],
+    requiredPermission: null,
+    requiresOrgContext: true,
+    selfScoped: true,
+    requiresConfirmation: false,
+    requiresAudit: false,
+    parameters: {}
+  },
+
+  'get_holidays': {
+    name: 'get_holidays',
+    description: 'Upcoming company holidays. Read only.',
+    allowedRoles: ['EMPLOYEE', 'SUPER_ADMIN', 'ORG_ADMIN', 'HR_ADMIN', 'MANAGER', 'PAYROLL_MANAGER', 'FINANCE'],
+    requiredPermission: null,
+    requiresOrgContext: true,
+    selfScoped: false,
+    requiresConfirmation: false,
+    requiresAudit: false,
+    parameters: {}
+  },
+
+  'get_announcements': {
+    name: 'get_announcements',
+    description: 'Latest company announcements. Read only.',
+    allowedRoles: ['EMPLOYEE', 'SUPER_ADMIN', 'ORG_ADMIN', 'HR_ADMIN', 'MANAGER', 'PAYROLL_MANAGER', 'FINANCE'],
+    requiredPermission: null,
+    requiresOrgContext: true,
+    selfScoped: false,
+    requiresConfirmation: false,
+    requiresAudit: false,
+    parameters: {}
+  },
+
+  'get_my_manager': {
+    name: 'get_my_manager',
+    description: 'Who my reporting manager is (or HR contacts). Read only.',
+    allowedRoles: ['EMPLOYEE', 'SUPER_ADMIN', 'ORG_ADMIN', 'HR_ADMIN', 'MANAGER', 'PAYROLL_MANAGER', 'FINANCE'],
+    requiredPermission: null,
+    requiresOrgContext: true,
+    selfScoped: true,
+    requiresConfirmation: false,
+    requiresAudit: false,
+    parameters: {}
+  },
+
+  'get_my_expenses': {
+    name: 'get_my_expenses',
+    description: 'My recent expense claims and their status. Read only.',
+    allowedRoles: ['EMPLOYEE', 'SUPER_ADMIN', 'ORG_ADMIN', 'HR_ADMIN', 'MANAGER', 'PAYROLL_MANAGER', 'FINANCE'],
+    requiredPermission: null,
+    requiresOrgContext: true,
+    selfScoped: true,
+    requiresConfirmation: false,
+    requiresAudit: false,
+    parameters: {}
+  },
+
+  'salary_privacy': {
+    name: 'salary_privacy',
+    description: 'Explain that the pay of other people is private (employee asking about colleagues).',
+    allowedRoles: ['EMPLOYEE', 'SUPER_ADMIN', 'ORG_ADMIN', 'HR_ADMIN', 'MANAGER', 'PAYROLL_MANAGER', 'FINANCE'],
+    requiredPermission: null,
+    requiresOrgContext: true,
+    selfScoped: false,
+    requiresConfirmation: false,
+    requiresAudit: false,
+    parameters: {}
+  },
+
+  'get_pending_expenses': {
+    name: 'get_pending_expenses',
+    description: 'Expense claims waiting for approval. Read only.',
+    allowedRoles: ['SUPER_ADMIN', 'ORG_ADMIN', 'HR_ADMIN', 'FINANCE'],
+    requiredPermission: null,
+    requiresOrgContext: true,
+    selfScoped: false,
+    requiresConfirmation: false,
+    requiresAudit: false,
+    parameters: {}
+  },
+
+  'get_job_openings': {
+    name: 'get_job_openings',
+    description: 'Open job positions with applicant counts. Read only.',
+    allowedRoles: ['SUPER_ADMIN', 'ORG_ADMIN', 'HR_ADMIN', 'MANAGER'],
+    requiredPermission: null,
+    requiresOrgContext: true,
+    selfScoped: false,
+    requiresConfirmation: false,
+    requiresAudit: false,
+    parameters: {}
+  },
+
+  'get_job_applications': {
+    name: 'get_job_applications',
+    description: 'Recent job applications (careers page and manual). Read only.',
+    allowedRoles: ['SUPER_ADMIN', 'ORG_ADMIN', 'HR_ADMIN', 'MANAGER'],
+    requiredPermission: null,
+    requiresOrgContext: true,
+    selfScoped: false,
+    requiresConfirmation: false,
+    requiresAudit: false,
+    parameters: {}
+  },
+
+  'get_on_leave_today': {
+    name: 'get_on_leave_today',
+    description: 'Employees on approved leave today. Read only.',
+    allowedRoles: ['SUPER_ADMIN', 'ORG_ADMIN', 'HR_ADMIN', 'MANAGER'],
+    requiredPermission: null,
+    requiresOrgContext: true,
+    selfScoped: false,
+    requiresConfirmation: false,
+    requiresAudit: false,
+    parameters: {}
+  },
+
+  'get_headcount': {
+    name: 'get_headcount',
+    description: 'How many working employees, by department. Read only.',
+    allowedRoles: ['SUPER_ADMIN', 'ORG_ADMIN', 'HR_ADMIN', 'MANAGER'],
+    requiredPermission: null,
+    requiresOrgContext: true,
+    selfScoped: false,
+    requiresConfirmation: false,
+    requiresAudit: false,
+    parameters: {}
+  },
+
+  'get_today_attendance_summary': {
+    name: 'get_today_attendance_summary',
+    description: 'Attendance numbers for today: punched in, late, on leave, not in. Read only.',
+    allowedRoles: ['SUPER_ADMIN', 'ORG_ADMIN', 'HR_ADMIN', 'MANAGER'],
+    requiredPermission: null,
+    requiresOrgContext: true,
+    selfScoped: false,
+    requiresConfirmation: false,
+    requiresAudit: false,
+    parameters: {}
+  },
+
   // ─── GENERAL / GREETING TOOLS ─────────────────────────────────────────────
 
   'stella_greeting': {
@@ -532,6 +740,19 @@ const TOOL_REGISTRY = {
 
   // ─── ALIASES ──────────────────────────────────────────────────────────────
   'onboard_employee': { aliasOf: 'create_employee' },
+  'bulk_onboard_employees': {
+    name: 'bulk_onboard_employees',
+    description: 'Onboard multiple employees at once from a structured list. Accepts an array of employees with name, department, designation, email, and joining date.',
+    allowedRoles: ['SUPER_ADMIN', 'ORG_ADMIN', 'HR_ADMIN'],
+    requiredPermission: 'employee:create',
+    requiresOrgContext: true,
+    selfScoped: false,
+    requiresConfirmation: true,
+    requiresAudit: true,
+    parameters: {
+      employees: { type: 'array', required: true, description: 'Array of employee objects with name/firstName/lastName, department, designation, email, joiningDate' }
+    }
+  },
   'get_department_attendance': { aliasOf: 'get_attendance' },
   'apply_my_leave': { aliasOf: 'apply_leave' },
   'get_my_salary_slip': { aliasOf: 'get_my_payslip' },
@@ -553,7 +774,9 @@ const TOOL_REGISTRY = {
   'leave_trends': { aliasOf: 'get_leave_trends' },
   'get_alerts': { aliasOf: 'get_insights' },
   'show_insights': { aliasOf: 'get_insights' },
-  'show_alerts': { aliasOf: 'get_insights' }
+  'show_alerts': { aliasOf: 'get_insights' },
+  'daily_briefing': { aliasOf: 'get_daily_briefing' },
+  'show_leads': { aliasOf: 'get_demo_requests' }
 };
 
 

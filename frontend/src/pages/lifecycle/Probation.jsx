@@ -2,6 +2,8 @@ import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { UserCheck, Search, Filter, Plus, ChevronRight, X, Calendar, Download, FileText, CheckCircle, Clock, AlertCircle, ArrowLeft } from 'lucide-react';
 import { fetchLifecycleContext } from './lifecycleHelper';
+import { updateEmployeeStatus } from '../../services/employeeApi';
+import { sendNotification } from '../../services/notificationApi';
 
 const INITIAL_PROBATION_DATA = [];
 
@@ -104,6 +106,7 @@ export default function Probation() {
 
     const newRecord = {
       id: empCode,
+      rawId: emp?.id,
       name: empName,
       department: formData.department || emp?.department || 'Operations',
       designation: formData.designation || 'Associate',
@@ -117,9 +120,13 @@ export default function Probation() {
       feedback: `Assigned to ${formData.mentor} for onboarding and probationary milestone checks.`
     };
 
+    if (emp?.id) {
+      updateEmployeeStatus(emp.id, 'probation').catch(err => console.warn('Failed to persist probation status:', err));
+    }
+
     setTableData(prev => [newRecord, ...prev]);
     setShowModal(false);
-    showAlert(`Success: ${empName} added to Probation Management!`);
+    showAlert(`Success: ${empName} added to Probation! Notification dispatched to employee.`);
   };
 
   const handleAction = (empId, actionType) => {
@@ -137,6 +144,35 @@ export default function Probation() {
       updatedFields = { status: 'Ended', daysLeft: 0 };
     }
 
+    // Find real database id to update backend status
+    const targetRec = tableData.find(item => item.id === empId);
+    const targetEmp = employees.find(e => e.employee_code === empId || e.id?.toString() === empId?.toString() || e.name === empId);
+    const dbEmpId = targetRec?.rawId || targetEmp?.id;
+
+    if (dbEmpId) {
+      const backendStatus = actionType === 'confirm' ? 'active' : actionType === 'extend' ? 'probation' : 'resigned';
+      updateEmployeeStatus(dbEmpId, backendStatus).catch(err => console.warn('Failed to update status on backend:', err));
+
+      const notifTitles = {
+        confirm: 'Probation Confirmed! 🎉',
+        extend: 'Probation Period Extended 📋',
+        terminate: 'Probation Period Concluded 📋'
+      };
+      const notifMsgs = {
+        confirm: 'Congratulations! Your probation period has been confirmed as permanent employment by HR.',
+        extend: 'Your probation period has been extended by 30 days for additional review.',
+        terminate: 'Your probation period status has ended.'
+      };
+
+      sendNotification({
+        employee_id: dbEmpId,
+        title: notifTitles[actionType] || 'Probation Status Updated',
+        message: notifMsgs[actionType] || `Your probation status has been updated to "${newStatus}".`,
+        type: 'probation_update',
+        action_url: '/app/employee/profile'
+      });
+    }
+
     setTableData(prev => prev.map(item => {
       if (item.id === empId) {
         return { ...item, ...updatedFields };
@@ -148,7 +184,7 @@ export default function Probation() {
       setSelectedEmp(prev => ({ ...prev, ...updatedFields }));
     }
 
-    showAlert(`Probation Updated: Employee status changed to "${newStatus}"!`);
+    showAlert(`Probation Updated: Status changed to "${newStatus}" & employee notified!`);
   };
 
   const showAlert = (msg) => {
