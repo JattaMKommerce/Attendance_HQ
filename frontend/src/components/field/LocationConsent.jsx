@@ -26,7 +26,7 @@ export default function LocationConsent() {
     }
   };
 
-  if (status?.permissionDenied && status?.should_track) {
+  if (status?.permissionDenied && status?.tracking_enabled && status?.consent_given) {
     return (
       <div style={banner}>
         <MapPin size={16} /> Location permission is off. Open phone Settings › Apps › JMK HRMS › Location and choose “Allow all the time”.

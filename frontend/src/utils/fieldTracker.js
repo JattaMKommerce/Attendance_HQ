@@ -12,7 +12,7 @@ const QUEUE_KEY = 'jmk_location_queue';
 const MAX_QUEUE = 300;
 const FLUSH_EVERY_MS = 2 * 60 * 1000;
 const HEARTBEAT_MS = 5 * 60 * 1000;   // a point every 5 min even when standing still
-const STATUS_EVERY_MS = 5 * 60 * 1000;
+const STATUS_EVERY_MS = 2 * 60 * 1000;  // also checked whenever the app is opened or brought back
 const MIN_GAP_MS = 60 * 1000;         // at most one point a minute while moving
 
 let watcherId = null;
@@ -26,6 +26,7 @@ let running = false;
 let flushing = false;
 let listeners = new Set();
 let currentStatus = null;
+let permissionDenied = false;  // stays set until a location is read again
 
 const readQueue = () => {
   try { return JSON.parse(localStorage.getItem(QUEUE_KEY) || '[]'); } catch { return []; }
@@ -51,6 +52,7 @@ async function battery() {
 
 async function record(coords, force = false) {
   if (!coords) return;
+  permissionDenied = false;
   const now = Date.now();
   if (!force && now - lastSavedAt < MIN_GAP_MS) return;
   lastSavedAt = now;
@@ -102,7 +104,7 @@ async function startWatching() {
       },
       (location, error) => {
         if (error) {
-          if (error.code === 'NOT_AUTHORIZED') notify({ permissionDenied: true });
+          if (error.code === 'NOT_AUTHORIZED') { permissionDenied = true; notify(); };
           return;
         }
         record(location);
@@ -134,7 +136,7 @@ export function stop() {
 }
 
 function notify(extra = {}) {
-  for (const fn of listeners) fn({ ...(currentStatus || {}), running, ...extra });
+  for (const fn of listeners) fn({ ...(currentStatus || {}), running, permissionDenied, ...extra });
 }
 
 /** Ask the server whether to share now, and start/stop to match. */
@@ -149,6 +151,9 @@ export async function syncTracking() {
   return currentStatus;
 }
 
+const onVisible = () => { if (document.visibilityState === 'visible') syncTracking(); };
+let appResumeHandle = null;
+
 /** Start the status loop (call once after an employee signs in). Returns an unsubscribe function. */
 export function startFieldTracking(onChange) {
   if (onChange) listeners.add(onChange);
@@ -156,6 +161,15 @@ export function startFieldTracking(onChange) {
     syncTracking();
     statusTimer = setInterval(syncTracking, STATUS_EVERY_MS);
     window.addEventListener('jmk:attendance-changed', syncTracking);
+    // Phones pause timers in the background: check again as soon as the app is opened.
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('focus', syncTracking);
+    if (Capacitor.isNativePlatform()) {
+      import('@capacitor/app')
+        .then(({ App }) => App.addListener('resume', syncTracking))
+        .then(handle => { appResumeHandle = handle; })
+        .catch(() => {});
+    }
   }
   return () => {
     if (onChange) listeners.delete(onChange);
@@ -163,12 +177,37 @@ export function startFieldTracking(onChange) {
       clearInterval(statusTimer);
       statusTimer = null;
       window.removeEventListener('jmk:attendance-changed', syncTracking);
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('focus', syncTracking);
+      appResumeHandle?.remove?.();
+      appResumeHandle = null;
       stop();
     }
   };
 }
 
+/**
+ * Ask the phone for location permission now (the employee has just agreed), so the prompt does not
+ * wait for the next punch in. Resolves true when location can be read.
+ */
+export function requestLocationPermission() {
+  return new Promise((resolve) => {
+    if (!navigator.geolocation) { resolve(false); return; }
+    navigator.geolocation.getCurrentPosition(
+      (pos) => { record(pos.coords, true); resolve(true); },
+      (err) => {
+        if (err && err.code === 1) { permissionDenied = true; notify(); };
+        resolve(false);
+      },
+      { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 }
+    );
+  });
+}
+
 export async function answerConsent(accepted) {
   await fieldTeamApi.giveConsent(accepted);
-  return syncTracking();
+  if (accepted) await requestLocationPermission();
+  const status = await syncTracking();
+  if (accepted) flush();
+  return status;
 }

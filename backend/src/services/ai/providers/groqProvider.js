@@ -26,7 +26,8 @@ ADMIN INTENTS:
 - list_employees
 - get_employee_details (params: employee)
 - get_employee (params: employee)
-- create_employee (params: name, designationName, departmentName, joiningDate, email)
+- onboard_employee (onboard / hire / add ONE new employee; params: name, email, phone, designationName, departmentName, joiningDate)
+- bulk_onboard_employees (onboard SEVERAL new employees in one message; params: employees: [{name, email, phone, designation, department, joiningDate}])
 - update_employee (params: employee, designation, department, phone)
 - deactivate_employee (params: employee)
 - get_attendance (params: department, filter, date)
@@ -122,6 +123,34 @@ Respond strictly with valid JSON with keys:
       params: parsed.params || {},
       confidence: parsed.confidence || 0.95
     };
+  }
+
+  /**
+   * Ask the model for a JSON object (used for follow-up rewriting and detail extraction).
+   * @returns {Promise<object|null>} parsed object, or null on any failure
+   */
+  async completeJson(systemPrompt, userContent, { maxTokens = 600, timeoutMs = 12000 } = {}) {
+    if (!this.apiKey) return null;
+    try {
+      const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${this.apiKey}` },
+        signal: AbortSignal.timeout(timeoutMs),
+        body: JSON.stringify({
+          model: this.model,
+          messages: [{ role: 'system', content: systemPrompt }, { role: 'user', content: userContent }],
+          response_format: { type: 'json_object' },
+          temperature: 0,
+          max_tokens: maxTokens
+        })
+      });
+      if (!res.ok) return null;
+      const data = await res.json();
+      const content = data.choices?.[0]?.message?.content;
+      return content ? JSON.parse(content) : null;
+    } catch (err) {
+      return null;
+    }
   }
 
   async generateResponse(toolResult, context = {}) {

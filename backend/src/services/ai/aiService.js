@@ -38,6 +38,7 @@ const { createPendingConfirmation, consumeConfirmation, cancelConfirmation } = r
 const { logAiAction } = require('./auditLogger');
 const conversationService = require('./conversationService');
 const briefingService = require('./briefingService');
+const understanding = require('./conversationUnderstanding');
 
 // Controlled Backend Tool Implementations
 const employeeTools = require('./tools/employeeTools');
@@ -64,7 +65,7 @@ function extractOnboardingSlots(text, currentSlots = {}) {
     // 0. Name: Extract candidate employee name if not present
     if (!slots.firstName && !slots.name) {
       const nameMatch = text.match(/(?:onboard|add\s+employee|create\s+employee|name(?:\s+is|\s*:)?)\s+([A-Z][a-zA-Z]+(?:\s+[A-Z][a-zA-Z]+)?)(?=\s+as|\s+in|\s+with|\s+to|\s*,|\s+email|$)/i);
-      if (nameMatch && !['next', 'this', 'the', 'a', 'an', 'employee', 'user'].includes(nameMatch[1].trim().toLowerCase())) {
+      if (nameMatch && !/^(next|this|that|the|a|an|employee|user|him|her|them|he|she|it|someone|somebody|new|new employee|a new employee)$/i.test(nameMatch[1].trim())) {
         const parts = nameMatch[1].trim().split(/\s+/);
         slots.firstName = parts[0];
         if (parts.length > 1) {
@@ -319,123 +320,78 @@ class AiService {
       userContext.id
     );
 
-    if (workflowState && workflowState.workflow === 'onboarding') {
-      const lowerCmd = commandText.trim().toLowerCase();
+    const provider = getProvider();
+    const ctx = { conversationId: activeConversationId, organizationId, userContext, commandText };
+    const history = await this._recentHistory(activeConversationId, organizationId, commandText);
 
-      // Handle cancellation
-      if (['cancel', 'abort', 'stop', 'quit', 'nevermind'].includes(lowerCmd)) {
-        await conversationService.clearWorkflowState(activeConversationId, organizationId, userContext.id);
-        const cancelMsg = 'Onboarding workflow cancelled. No employee was created.';
-        await conversationService.addMessage(activeConversationId, organizationId, 'assistant', cancelMsg);
-        return {
-          success: true,
-          conversation_id: activeConversationId,
-          message: cancelMsg
-        };
-      }
-
-      // Check if user entered a distinct registered command (e.g. "Remove employee EMP-115", "Show employees...")
-      let switchedCommand = false;
-      const quickProvider = getProvider();
-      if (quickProvider) {
-        try {
-          const quickParse = await quickProvider.resolveIntent(commandText.trim(), userContext);
-          if (quickParse && quickParse.intent && !['unknown', 'create_employee', 'onboard_employee'].includes(quickParse.intent)) {
-            await conversationService.clearWorkflowState(activeConversationId, organizationId, userContext.id);
-            switchedCommand = true;
-          }
-        } catch (e) {}
-      }
-
-      if (!switchedCommand) {
-        // Slot filling: merge newly provided details into current slots
-        const currentSlots = workflowState.slots || {};
-        const updatedSlots = extractOnboardingSlots(commandText.trim(), currentSlots);
-
-      // Check missing required slots
-      const missing = [];
-      if (!updatedSlots.department) missing.push('Department');
-      if (!updatedSlots.designation) missing.push('Designation');
-      if (!updatedSlots.joiningDate) missing.push('Joining date');
-      if (!updatedSlots.email) missing.push('Email');
-
-      if (missing.length > 0) {
-        // Still missing slots: save updated state and prompt for next missing details
-        await conversationService.setWorkflowState(activeConversationId, organizationId, userContext.id, {
-          workflow: 'onboarding',
-          step: 'collecting_slots',
-          slots: updatedSlots
-        });
-
-        const missingList = missing.map((m, idx) => `${idx + 1}. ${m}`).join('\n');
-        const promptMsg = `Got it. I still need:\n${missingList}`;
-        await conversationService.addMessage(activeConversationId, organizationId, 'assistant', promptMsg);
-
-        return {
-          success: true,
-          conversation_id: activeConversationId,
-          step: 'collecting_slots',
-          message: promptMsg,
-          missing_slots: missing,
-          slots: updatedSlots
-        };
-      }
-
-      // All slots filled! Produce Pre-creation Summary Card and Confirmation Token
-      const empName = `${updatedSlots.firstName || 'Employee'} ${updatedSlots.lastName || ''}`.trim();
-      const summary = {
-        name: empName,
-        department: updatedSlots.department,
-        designation: updatedSlots.designation,
-        joining_date: updatedSlots.joiningDate,
-        email: updatedSlots.email,
-        employee_code_preview: 'Generated automatically (e.g. EMP-001)',
-        default_password_notice: 'A temporary activation credential will be generated for employee account activation',
-        checklist: [
-          'Create user account',
-          'Create employee profile',
-          `Assign department (${updatedSlots.department})`,
-          `Assign designation (${updatedSlots.designation})`,
-          'Initialize leave balance',
-          'Generate onboarding checklist'
-        ]
-      };
-
-      const pending = await createPendingConfirmation({
-        organizationId,
-        userId: userContext.id,
-        intent: 'onboard_employee',
-        toolName: 'onboard_employee',
-        params: updatedSlots,
-        promptMessage: `Please confirm to create this employee:\n- Name: ${empName}\n- Department: ${updatedSlots.department}\n- Designation: ${updatedSlots.designation}\n- Joining Date: ${updatedSlots.joiningDate}\n- Email: ${updatedSlots.email}`,
-        entityLabel: empName,
-        impactDescription: 'This will create the user account, employee profile, assign department and designation, initialize leave balance, and generate an onboarding checklist.',
-        originalCommand: commandText,
-        summary
-      });
-
-      await conversationService.setWorkflowState(activeConversationId, organizationId, userContext.id, {
-        workflow: 'onboarding',
-        step: 'awaiting_confirmation',
-        confirmationId: pending.confirmation_id,
-        slots: updatedSlots
-      });
-
-      const assistantMsg = `Here is the onboarding summary:\n- Name: ${empName}\n- Department: ${updatedSlots.department}\n- Designation: ${updatedSlots.designation}\n- Joining Date: ${updatedSlots.joiningDate}\n- Email: ${updatedSlots.email}\n\nPlease confirm to create this employee.`;
-      await conversationService.addMessage(activeConversationId, organizationId, 'assistant', assistantMsg);
-
-      return {
-        ...pending,
-        conversation_id: activeConversationId,
-        message: assistantMsg,
-        reply: assistantMsg,
-        summary
-      };
+    // 3a. A pending confirmation answered in chat ("yes", "go ahead", "no, cancel")
+    if (workflowState && workflowState.confirmationId && workflowState.step === 'awaiting_confirmation') {
+      if (understanding.isAffirmative(commandText) || understanding.isNegative(commandText)) {
+        const confirmed = understanding.isAffirmative(commandText);
+        const result = await this.handleConfirmation(workflowState.confirmationId, confirmed, userContext);
+        const msg = result.message || result.reply || (result.success ? 'Done.' : 'That could not be completed.');
+        await conversationService.addMessage(activeConversationId, organizationId, 'assistant', msg);
+        return { ...result, message: msg, conversation_id: activeConversationId };
       }
     }
 
+    // 3b. Stella offered to onboard someone it could not find ("Do you want me to onboard them?")
+    if (workflowState && workflowState.workflow === 'offer_onboarding') {
+      await conversationService.clearWorkflowState(activeConversationId, organizationId, userContext.id);
+      if (understanding.isAffirmative(commandText)) {
+        const slots = { ...(workflowState.slots || {}), ...extractOnboardingSlots(commandText, {}) };
+        Object.assign(slots, await understanding.extractEmployeeDetails(provider, commandText, history));
+        return this._onboardingStep(ctx, slots);
+      }
+      if (understanding.isNegative(commandText)) {
+        return this._say(ctx, 'Okay, I will not onboard anyone.');
+      }
+    }
+
+    // 3c. Onboarding in progress: every message with details is added to the new employee
+    if (workflowState && workflowState.workflow === 'onboarding') {
+      const lowerCmd = commandText.trim().toLowerCase();
+      if (['cancel', 'abort', 'stop', 'quit', 'nevermind', 'never mind'].includes(lowerCmd) || understanding.isNegative(lowerCmd)) {
+        if (workflowState.confirmationId) await cancelConfirmation(workflowState.confirmationId, userContext.id, organizationId);
+        await conversationService.clearWorkflowState(activeConversationId, organizationId, userContext.id);
+        return this._say(ctx, 'Onboarding cancelled. No employee was created.');
+      }
+
+      const current = workflowState.slots || {};
+      const updated = extractOnboardingSlots(commandText.trim(), current);
+      Object.assign(updated, await understanding.extractEmployeeDetails(provider, commandText.trim(), history));
+      const gotNewDetails = JSON.stringify(updated) !== JSON.stringify(current);
+
+      let switchedCommand = false;
+      if (!gotNewDetails && provider) {
+        // No onboarding details in this message: maybe the user moved on to something else.
+        try {
+          const quickParse = await provider.resolveIntent(commandText.trim(), userContext);
+          const stayIntents = ['unknown', 'create_employee', 'onboard_employee', 'bulk_onboard_employees', 'get_employee', 'get_employee_details', 'stella_greeting'];
+          if (quickParse && quickParse.intent && !stayIntents.includes(quickParse.intent)) switchedCommand = true;
+        } catch (e) {}
+      }
+
+      if (switchedCommand) {
+        if (workflowState.confirmationId) await cancelConfirmation(workflowState.confirmationId, userContext.id, organizationId);
+        await conversationService.clearWorkflowState(activeConversationId, organizationId, userContext.id);
+      } else {
+        if (gotNewDetails && workflowState.confirmationId) {
+          await cancelConfirmation(workflowState.confirmationId, userContext.id, organizationId);
+        }
+        return this._onboardingStep(ctx, updated);
+      }
+    }
+
+    // 3d. Follow-ups ("yes onboard him", "and her leave balance?") become standalone commands
+    const standalone = await understanding.rewriteFollowUp(provider, commandText.trim(), history);
+    if (standalone) {
+      console.log(`[AiService] Follow-up understood as: "${standalone.slice(0, 120)}"`);
+      commandText = standalone;
+      ctx.commandText = standalone;
+    }
+
     // 4. Check AI Provider Configuration
-    const provider = getProvider();
     if (!provider) {
       return {
         success: false,
@@ -540,13 +496,23 @@ class AiService {
 
     // 9. Onboarding Interceptor for Admin Intent: Check Slot Completeness
     // 9a. BULK ONBOARDING — detect multiple employees first
-    if ((intent === 'onboard_employee' || intent === 'create_employee' || intent === 'bulk_onboard_employees') &&
-        (params.employees?.length > 0 || extractBatchEmployees(commandText))) {
-      
-      // Try to extract batch from command text if not already provided by LLM
-      const batchEmployees = params.employees && params.employees.length > 0
-        ? params.employees
-        : extractBatchEmployees(commandText);
+    const ONBOARD_INTENTS = ['onboard_employee', 'create_employee', 'bulk_onboard_employees'];
+    let batchEmployees = null;
+    if (ONBOARD_INTENTS.includes(intent)) {
+      const looksBulk = intent === 'bulk_onboard_employees' || params.employees?.length > 1 || extractBatchEmployees(commandText);
+      if (looksBulk) {
+        const llmList = await understanding.extractEmployees(provider, commandText);
+        batchEmployees = (llmList.length > 1 ? llmList : null) ||
+          (params.employees?.length > 1 ? params.employees : null) ||
+          extractBatchEmployees(commandText);
+        batchEmployees = (batchEmployees || []).map(e => {
+          const name = e.name || `${e.firstName || ''} ${e.lastName || ''}`.trim();
+          const [first, ...rest] = name.split(/\s+/);
+          return { ...e, name, firstName: e.firstName || first, lastName: e.lastName ?? rest.join(' '), joiningDate: e.joiningDate || istDateOf() };
+        });
+      }
+    }
+    if (batchEmployees && batchEmployees.length > 0) {
 
       if (batchEmployees && batchEmployees.length > 1) {
         // Build preview summary for all employees
@@ -608,98 +574,20 @@ class AiService {
       }
     }
 
-    // 9c. Single employee Onboarding Interceptor: Check Slot Completeness
+    // 9c. Single employee onboarding: collect the details, then confirm
     if (intent === 'onboard_employee' || intent === 'create_employee') {
-      let initialSlots = {
-        firstName: params.firstName || (params.name ? params.name.split(' ')[0] : (params.employee ? params.employee.split(' ')[0] : '')),
-        lastName: params.lastName || (params.name && params.name.includes(' ') ? params.name.split(' ').slice(1).join(' ') : ''),
+      const name = params.name || params.employee || '';
+      let slots = {
+        firstName: params.firstName || (name ? name.split(' ')[0] : ''),
+        lastName: params.lastName || (name.includes(' ') ? name.split(' ').slice(1).join(' ') : ''),
         department: params.department || params.departmentName || null,
         designation: params.designation || params.designationName || null,
         joiningDate: params.joiningDate || (params.rawDateText ? resolveDate(params.rawDateText, { strict: true })?.date : null),
         email: params.email || null
       };
-
-      initialSlots = extractOnboardingSlots(commandText.trim(), initialSlots);
-
-      const missing = [];
-      if (!initialSlots.department) missing.push('Department');
-      if (!initialSlots.designation) missing.push('Designation');
-      if (!initialSlots.joiningDate) missing.push('Joining date');
-      if (!initialSlots.email) missing.push('Email');
-
-      if (missing.length > 0) {
-        await conversationService.setWorkflowState(activeConversationId, organizationId, userContext.id, {
-          workflow: 'onboarding',
-          step: 'collecting_slots',
-          slots: initialSlots
-        });
-
-        const candidateName = initialSlots.firstName ? `${initialSlots.firstName}${initialSlots.lastName ? ' ' + initialSlots.lastName : ''}`.trim() : 'the employee';
-        const missingList = missing.map((m, idx) => `${idx + 1}. ${m}`).join('\n');
-        const promptMsg = `I can start ${candidateName}'s onboarding. I still need:\n${missingList}`;
-        await conversationService.addMessage(activeConversationId, organizationId, 'assistant', promptMsg);
-
-        return {
-          success: true,
-          conversation_id: activeConversationId,
-          step: 'collecting_slots',
-          message: promptMsg,
-          reply: promptMsg,
-          missing_slots: missing,
-          slots: initialSlots
-        };
-      }
-
-      // All slots already supplied in single command!
-      const empName = `${initialSlots.firstName || 'Employee'} ${initialSlots.lastName || ''}`.trim();
-      const summary = {
-        name: empName,
-        department: initialSlots.department,
-        designation: initialSlots.designation,
-        joining_date: initialSlots.joiningDate,
-        email: initialSlots.email,
-        employee_code_preview: 'Generated automatically (e.g. EMP-001)',
-        default_password_notice: 'A temporary activation credential will be generated for employee account activation',
-        checklist: [
-          'Create user account',
-          'Create employee profile',
-          `Assign department (${initialSlots.department})`,
-          `Assign designation (${initialSlots.designation})`,
-          'Initialize leave balance',
-          'Generate onboarding checklist'
-        ]
-      };
-
-      const pending = await createPendingConfirmation({
-        organizationId,
-        userId: userContext.id,
-        intent: 'onboard_employee',
-        toolName: 'onboard_employee',
-        params: initialSlots,
-        promptMessage: `Please confirm to create this employee:\n- Name: ${empName}\n- Department: ${initialSlots.department}\n- Designation: ${initialSlots.designation}\n- Joining Date: ${initialSlots.joiningDate}\n- Email: ${initialSlots.email}`,
-        entityLabel: empName,
-        impactDescription: 'This will create the user account, employee profile, assign department and designation, initialize leave balance, and generate an onboarding checklist.',
-        originalCommand: commandText,
-        summary
-      });
-
-      await conversationService.setWorkflowState(activeConversationId, organizationId, userContext.id, {
-        workflow: 'onboarding',
-        step: 'awaiting_confirmation',
-        confirmationId: pending.confirmation_id,
-        slots: initialSlots
-      });
-
-      const assistantMsg = `Here is the onboarding summary:\n- Name: ${empName}\n- Department: ${initialSlots.department}\n- Designation: ${initialSlots.designation}\n- Joining Date: ${initialSlots.joiningDate}\n- Email: ${initialSlots.email}\n\nPlease confirm to create this employee.`;
-      await conversationService.addMessage(activeConversationId, organizationId, 'assistant', assistantMsg);
-
-      return {
-        ...pending,
-        conversation_id: activeConversationId,
-        message: assistantMsg,
-        reply: assistantMsg,
-        summary
-      };
+      slots = extractOnboardingSlots(commandText.trim(), slots);
+      Object.assign(slots, await understanding.extractEmployeeDetails(provider, commandText.trim(), history));
+      return this._onboardingStep(ctx, slots);
     }
 
     // 10. Entity & Date Resolution
@@ -719,6 +607,14 @@ class AiService {
     // 10.2 Employee Resolution (With Ambiguity Detection & Qualification)
     if (params.employee && !authCheck.selfScoped) {
       const empRes = await resolveEmployee(organizationId, params.employee, userContext);
+      const isAdmin = (userContext.roles || []).some(r => ['SUPER_ADMIN', 'ORG_ADMIN', 'HR_ADMIN'].includes(r));
+      if (!empRes.resolved && !empRes.isAmbiguous && isAdmin && ['get_employee', 'get_employee_details'].includes(intent)) {
+        const who = String(params.employee).trim();
+        const isEmail = /@/.test(who);
+        const slots = isEmail ? { email: who } : { firstName: who.split(/\s+/)[0], lastName: who.split(/\s+/).slice(1).join(' ') };
+        await conversationService.setWorkflowState(activeConversationId, organizationId, userContext.id, { workflow: 'offer_onboarding', slots });
+        return this._say(ctx, `${empRes.reason} Do you want me to onboard ${isEmail ? 'them' : who} as a new employee? Reply "yes" and I will ask for the details.`);
+      }
       if (!empRes.resolved) {
         const ambiguityMsg = empRes.reason;
         await conversationService.addMessage(activeConversationId, organizationId, 'assistant', ambiguityMsg);
@@ -958,6 +854,81 @@ class AiService {
       ...toolResult,
       conversation_id: activeConversationId
     };
+  }
+
+  /** Stella replies with a message (saved to the conversation). */
+  async _say(ctx, message, extra = {}) {
+    await conversationService.addMessage(ctx.conversationId, ctx.organizationId, 'assistant', message);
+    return { success: true, conversation_id: ctx.conversationId, message, reply: message, ...extra };
+  }
+
+  /** The last few messages before the current one, oldest first. */
+  async _recentHistory(conversationId, organizationId, currentText) {
+    try {
+      const [rows] = await db.query(
+        'SELECT role, content FROM ai_messages WHERE conversation_id = ? AND organization_id = ? ORDER BY id DESC LIMIT 11',
+        [conversationId, organizationId]
+      );
+      const list = rows.reverse();
+      const last = list[list.length - 1];
+      if (last && last.role === 'user' && String(last.content).trim() === String(currentText).trim()) list.pop();
+      return list.slice(-10);
+    } catch (e) {
+      return [];
+    }
+  }
+
+  /**
+   * One step of single-employee onboarding: ask for whatever is still missing, or show the summary
+   * and wait for confirmation (a "yes" in chat or the Confirm button).
+   */
+  async _onboardingStep(ctx, slots) {
+    const { conversationId, organizationId, userContext, commandText } = ctx;
+    const missing = [];
+    if (!slots.firstName) missing.push('Full name');
+    if (!slots.email) missing.push('Email');
+    if (!slots.department) missing.push('Department');
+    if (!slots.designation) missing.push('Designation');
+    if (!slots.joiningDate) missing.push('Joining date');
+    const empName = `${slots.firstName || ''} ${slots.lastName || ''}`.trim();
+
+    if (missing.length > 0) {
+      await conversationService.setWorkflowState(conversationId, organizationId, userContext.id, {
+        workflow: 'onboarding', step: 'collecting_slots', slots
+      });
+      const known = [
+        empName && `Name: ${empName}`, slots.email && `Email: ${slots.email}`, slots.phone && `Phone: ${slots.phone}`,
+        slots.department && `Department: ${slots.department}`, slots.designation && `Designation: ${slots.designation}`,
+        slots.joiningDate && `Joining date: ${slots.joiningDate}`
+      ].filter(Boolean);
+      const msg = `${known.length ? `Got it so far:\n${known.map(k => `- ${k}`).join('\n')}\n\n` : ''}To onboard ${empName || 'the new employee'} I still need:\n${missing.map((m, i) => `${i + 1}. ${m}`).join('\n')}\n\nYou can send them all in one message, e.g. "Rahul Sharma, rahul@company.com, Sales Executive in Sales, joining Monday". Say "cancel" to stop.`;
+      return this._say(ctx, msg, { step: 'collecting_slots', missing_slots: missing, slots });
+    }
+
+    const lines = [
+      `- Name: ${empName}`, `- Email: ${slots.email}`, slots.phone && `- Phone: ${slots.phone}`,
+      `- Department: ${slots.department}`, `- Designation: ${slots.designation}`, `- Joining date: ${slots.joiningDate}`
+    ].filter(Boolean).join('\n');
+    const summary = {
+      name: empName, department: slots.department, designation: slots.designation,
+      joining_date: slots.joiningDate, email: slots.email, phone: slots.phone || null,
+      employee_code_preview: 'Generated automatically',
+      default_password_notice: 'A temporary password is emailed; the employee sets their own at first sign-in',
+      checklist: ['Create user account', 'Create employee profile', `Assign department (${slots.department})`,
+        `Assign designation (${slots.designation})`, 'Initialize leave balance', 'Generate onboarding checklist', 'Send welcome email']
+    };
+    const pending = await createPendingConfirmation({
+      organizationId, userId: userContext.id, intent: 'onboard_employee', toolName: 'onboard_employee', params: slots,
+      promptMessage: `Please confirm to create this employee:\n${lines}`, entityLabel: empName,
+      impactDescription: 'Creates the user account and employee profile, assigns department and designation, sets up leave balances and the onboarding checklist, and emails the login details.',
+      originalCommand: commandText, summary
+    });
+    await conversationService.setWorkflowState(conversationId, organizationId, userContext.id, {
+      workflow: 'onboarding', step: 'awaiting_confirmation', confirmationId: pending.confirmation_id, slots
+    });
+    const msg = `Here is the onboarding summary:\n${lines}\n\nShall I create this employee? Reply "yes" (or press Confirm). You can also correct anything, e.g. "designation is Team Lead".`;
+    await conversationService.addMessage(conversationId, organizationId, 'assistant', msg);
+    return { ...pending, conversation_id: conversationId, message: msg, reply: msg, summary };
   }
 
   /**

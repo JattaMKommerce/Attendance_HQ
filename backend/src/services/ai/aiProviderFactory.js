@@ -15,6 +15,8 @@ const GroqProvider = require('./providers/groqProvider');
 // working when the LLM is rate limited (Groq's free tier allows only a few requests a minute).
 const LLM_PREFERRED_INTENTS = new Set([
   'create_employee',
+  'onboard_employee',
+  'bulk_onboard_employees',
   'update_employee',
   'update_employee_salary',
   'assign_employee_department',
@@ -56,6 +58,13 @@ class ResilientProviderWrapper {
       }
     }
     return local || { intent: 'unknown', params: {}, confidence: 0 };
+  }
+
+  async completeJson(systemPrompt, userContent, options) {
+    if (this.primaryProvider && typeof this.primaryProvider.completeJson === 'function') {
+      return this.primaryProvider.completeJson(systemPrompt, userContent, options);
+    }
+    return null;
   }
 
   async parseCommand(text, context) {

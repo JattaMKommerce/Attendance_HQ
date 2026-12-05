@@ -10,6 +10,21 @@ import { fieldTeamApi } from '../../services/fieldTeamApi';
 import ExportMenu from '../../components/common/ExportMenu';
 import './FieldTeam.css';
 
+// Where a person's location on the map comes from, in words.
+const sourceLabel = (e) => (e.location_source === 'punch_in' ? 'punch-in location' : e.location_source === 'punch_out' ? 'punch-out location' : 'seen');
+const sharingText = (e) => {
+  if (!e.tracking_enabled) return e.location_source ? `${sourceLabel(e)} ${ago(e.minutes_since_update)}` : 'Not sharing';
+  if (!e.consent_given) return 'Waiting for them to agree in the app';
+  if (!e.on_duty) return 'Agreed · shares when punched in';
+  if (e.location_source === 'live') return `Live · seen ${ago(e.minutes_since_update)}`;
+  return e.location_source ? `${sourceLabel(e)} · live location not received yet` : 'No location received yet';
+};
+const sharingHelp = (e) => {
+  if (e.tracking_enabled && !e.consent_given) return 'Ask them to open the JMK HRMS app and tap "Agree and share".';
+  if (e.tracking_enabled && e.on_duty && e.location_source !== 'live') return 'If this lasts more than 10 minutes, ask them to allow location for JMK HRMS (Allow all the time) in phone Settings.';
+  return '';
+};
+
 const TILE_URL = import.meta.env.VITE_MAP_TILE_URL || 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png';
 const TILE_ATTRIBUTION = import.meta.env.VITE_MAP_TILE_ATTRIBUTION || '&copy; OpenStreetMap contributors';
 const INDIA_CENTER = [20.5937, 78.9629];
@@ -255,7 +270,7 @@ export default function FieldTeam() {
                 >
                   <Tooltip direction="top" offset={[0, -6]}>
                     <strong>{e.name}</strong><br />
-                    {e.on_duty ? 'On duty' : 'Off duty'} · {ago(e.minutes_since_update)}
+                    {e.on_duty ? 'On duty' : 'Off duty'} · {sourceLabel(e)} {ago(e.minutes_since_update)}
                     {e.battery_level !== null && e.battery_level !== undefined ? ` · ${e.battery_level}%` : ''}
                   </Tooltip>
                 </CircleMarker>
@@ -292,7 +307,7 @@ export default function FieldTeam() {
                   <div className="ft-person-meta">
                     <span>{e.on_duty ? 'On duty' : 'Off duty'}</span>
                     <span>·</span>
-                    <span>{e.tracking_enabled ? (e.consent_given ? `Seen ${ago(e.minutes_since_update)}` : 'Waiting for consent') : 'Not sharing'}</span>
+                    <span title={sharingHelp(e)}>{sharingText(e)}</span>
                     {e.latitude !== null && e.latitude !== undefined && (
                       <a href={mapsLink(e.latitude, e.longitude)} target="_blank" rel="noreferrer" onClick={(ev) => ev.stopPropagation()}>Open map</a>
                     )}
