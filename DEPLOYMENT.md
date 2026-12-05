@@ -1,14 +1,36 @@
-# Deploying JMK HRMS on Hostinger (Git)
+# Deploying JMK HRMS on Hostinger
 
-One Node.js app serves everything: the API under `/api`, the web app, and the Android APK
-(`/jmk-hrms.apk`). MySQL holds the data. The database schema updates itself when the server starts.
+## How the live site is deployed today (SSH)
+
+The live site is **not** connected to git: pushing does not change it. Deploy with:
+
+```
+scripts/deploy-live.sh
+```
+
+It backs up the live database and folders, builds the web app, uploads the new code, switches the
+live site over, restarts it and checks `/api/health`. Backups and the previous code go to
+`~/backups/hrms-<time>/` on the server. The script needs SSH access (port 65002, this computer's
+key is added in hPanel > Advanced > SSH Access) and `frontend/.env.production` with
+`VITE_API_URL=https://hrms.jattamkommerce.com/api`.
+
+Live layout (a shared hosting account with other websites on it; touch only these two folders):
+
+| Folder on the server | What it is |
+| --- | --- |
+| `~/domains/jattamkommerce.com/hrms_backend/hrms-backend` | API app (Passenger starts `app.js`). Keeps `.env`, `uploads/`, `storage/`. `.htaccess` sets `PassengerAppEnv production`. |
+| `~/domains/jattamkommerce.com/public_html/hrms` | Web app and `jmk-hrms.apk` (static files; keeps its `.htaccess`). |
+
+The database schema updates itself when the API app starts.
 
 ## Branches
 
-- `main` is **live**: every push deploys to production.
-- Do day-to-day work on `dev` and merge into `main` only after testing.
+- `main` holds the released code; do day-to-day work on `dev` and merge into `main` after testing.
 
-## Hostinger Node.js app settings
+## Optional: Hostinger git deploy
+
+To make every push to `main` deploy by itself instead, set up a Node.js app with these settings.
+One Node.js app then serves everything: the API under `/api`, the web app and the Android APK.
 
 | Setting | Value |
 | --- | --- |
