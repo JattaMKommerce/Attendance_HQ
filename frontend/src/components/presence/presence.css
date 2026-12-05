@@ -1,0 +1,192 @@
+/* ── Who's online (top bar) ─────────────────────────────────────────────── */
+.presence { position: relative; display: flex; align-items: center; }
+.presence-stack {
+  display: flex;
+  align-items: center;
+  padding: 2px 4px;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  border-radius: 999px;
+}
+.presence-stack:hover { background: rgba(148, 163, 184, 0.15); }
+.presence-dot {
+  width: 30px;
+  height: 30px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  display: inline-grid;
+  place-items: center;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  border: 2px solid #fff;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.2);
+}
+.presence-stack .presence-dot + .presence-dot { margin-left: -9px; }
+.presence-dot.is-me { outline: 2px solid #0f172a; outline-offset: 1px; }
+[data-theme='dark'] .presence-dot.is-me { outline-color: #f1f5f9; }
+.presence-more { background: #64748b; }
+.presence-dot-sm { width: 22px; height: 22px; font-size: 9px; border-width: 1px; }
+
+.presence-panel {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 1200;
+  width: 300px;
+  background: #fff;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  box-shadow: 0 16px 40px rgba(15, 23, 42, 0.18);
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.presence-panel-head { font-size: 12px; font-weight: 700; color: #64748b; text-transform: uppercase; letter-spacing: 0.04em; }
+.presence-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; max-height: 260px; overflow-y: auto; }
+.presence-list li { display: flex; align-items: center; gap: 10px; }
+.presence-list strong { display: block; font-size: 13px; color: #0f172a; }
+.presence-list em { font-style: normal; font-weight: 500; color: #64748b; }
+.presence-list small { display: block; font-size: 12px; color: #64748b; }
+.presence-last {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #f8fafc;
+  font-size: 12px;
+  color: #475569;
+  line-height: 1.45;
+}
+.presence-last svg { flex-shrink: 0; margin-top: 2px; }
+.presence-rename {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  align-self: flex-start;
+  border: none;
+  background: none;
+  padding: 2px 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: #2563eb;
+  cursor: pointer;
+}
+
+/* "Priya is also on this page" */
+.presence-here {
+  position: fixed;
+  left: 50%;
+  bottom: 20px;
+  transform: translateX(-50%);
+  z-index: 1100;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: min(560px, calc(100vw - 32px));
+  padding: 8px 14px 8px 8px;
+  border-radius: 999px;
+  background: #0f172a;
+  color: #e2e8f0;
+  font-size: 13px;
+  box-shadow: 0 10px 30px rgba(15, 23, 42, 0.3);
+}
+.presence-here .presence-dot { border-color: #0f172a; }
+.presence-here .presence-dot + .presence-dot { margin-left: -12px; }
+.presence-here strong { color: #fff; }
+
+/* "Last changed by …" on a record */
+.last-changed {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 16px;
+  padding: 6px 12px 6px 10px;
+  border-radius: 999px;
+  background: #f1f5f9;
+  color: #475569;
+  font-size: 12px;
+}
+.last-changed strong { color: #0f172a; }
+
+/* ── "Who's using the HRMS?" card ───────────────────────────────────────── */
+.way-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 9990;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  background: rgba(15, 23, 42, 0.55);
+  backdrop-filter: blur(6px);
+}
+.way-card {
+  width: 100%;
+  max-width: 400px;
+  background: #fff;
+  border-radius: 16px;
+  padding: 26px 24px 20px;
+  box-shadow: 0 20px 50px rgba(15, 23, 42, 0.25);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.way-icon { width: 44px; height: 44px; border-radius: 12px; display: grid; place-items: center; background: #fdf2f8; color: #db2777; }
+.way-card h2 { margin: 2px 0 0; font-size: 20px; color: #0f172a; }
+.way-lead { margin: 0; font-size: 14px; line-height: 1.5; color: #475569; }
+.way-field { display: flex; flex-direction: column; gap: 6px; font-size: 13px; font-weight: 600; color: #334155; }
+.way-input { position: relative; display: flex; align-items: center; }
+.way-input input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 11px 12px 11px 48px;
+  border: 1px solid #cbd5e1;
+  border-radius: 10px;
+  font-size: 15px;
+  font-weight: 400;
+  outline: none;
+}
+.way-input input:focus { border-color: #2563eb; box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.15); }
+.way-preview {
+  position: absolute;
+  left: 9px;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+}
+.way-submit {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 12px;
+  border: none;
+  border-radius: 10px;
+  background: #0f172a;
+  color: #fff;
+  font-size: 15px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.way-submit:disabled { opacity: 0.45; cursor: not-allowed; }
+.way-note { margin: 0; font-size: 12px; color: #94a3b8; text-align: center; }
+
+[data-theme='dark'] .presence-panel,
+[data-theme='dark'] .way-card { background: #0f172a; border-color: #1e293b; }
+[data-theme='dark'] .presence-list strong,
+[data-theme='dark'] .way-card h2,
+[data-theme='dark'] .last-changed strong { color: #f1f5f9; }
+[data-theme='dark'] .presence-last,
+[data-theme='dark'] .last-changed { background: #1e293b; color: #cbd5e1; }
+[data-theme='dark'] .presence-dot { border-color: #0f172a; }
+[data-theme='dark'] .way-input input { background: #1e293b; border-color: #334155; color: #f1f5f9; }

@@ -129,9 +129,9 @@ class EmployeeService {
        LEFT JOIN designations des ON e.designation_id = des.id
        LEFT JOIN organizations o ON e.organization_id = o.id
        LEFT JOIN users u ON e.user_id = u.id
-       WHERE e.id = ?
+       WHERE e.id = ? AND e.organization_id = ?
     `;
-    const params = [employeeId];
+    const params = [employeeId, organizationId];
 
     const [rows] = await db.execute(query, params);
 
@@ -866,7 +866,7 @@ class EmployeeService {
       await connection.beginTransaction();
 
       // 1. Verify existence
-      let [existing] = await connection.execute('SELECT * FROM employees WHERE id = ?', [employeeId]);
+      let [existing] = await connection.execute('SELECT * FROM employees WHERE id = ? AND organization_id = ?', [employeeId, organizationId]);
       if (existing.length === 0) {
         throw new Error('Employee not found');
       }
@@ -876,7 +876,7 @@ class EmployeeService {
       if (data.email || data.employee_code) {
          const [duplicate] = await connection.execute(
           'SELECT id FROM employees WHERE organization_id = ? AND id != ? AND (email = ? OR employee_code = ?)',
-          [targetOrgId, employeeId, data.email?.trim(), data.employee_code?.trim()]
+          [targetOrgId, employeeId, data.email?.trim() || null, data.employee_code?.trim() || null]
          );
          if (duplicate.length > 0) {
            throw new Error('An employee with this email or code already exists');
